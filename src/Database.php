@@ -34,7 +34,7 @@ final class Database
             case 'sqlite':
                 $path = (string) ($config['sqlite_path'] ?? '');
                 if ($path === '') {
-                    throw new RuntimeException('Kein SQLite-Pfad konfiguriert (db.sqlite_path).');
+                    throw new RuntimeException(t('Kein SQLite-Pfad konfiguriert (db.sqlite_path).'));
                 }
                 if (!is_dir(dirname($path))) {
                     mkdir(dirname($path), 0700, true);
@@ -56,7 +56,7 @@ final class Database
                 break;
 
             default:
-                throw new RuntimeException('Unbekannter Datenbanktreiber: ' . $driver . ' (erlaubt: sqlite, mysql, none).');
+                throw new RuntimeException(t('Unbekannter Datenbanktreiber: {driver} (erlaubt: sqlite, mysql, none).', ['driver' => $driver]));
         }
 
         $db = new self($pdo, $driver);

@@ -466,6 +466,13 @@ pre { overflow: auto; background: var(--surface-2); padding: 14px; border-radius
 }
 .topnav a:hover { color: #eafff3; background: rgb(255 255 255 / .08); }
 .topnav a[aria-current] { color: #0e3a2f; background: #78faae; }
+/* Language switch: compact segmented control on the right */
+.lang-switch {
+    margin-left: auto; display: inline-flex; gap: 2px; padding: 2px;
+    border: 1px solid rgb(255 255 255 / .18); border-radius: 999px;
+}
+.topnav .lang-switch a { padding: 4px 10px; font-size: .75rem; letter-spacing: .04em; }
+.topnav .lang-switch a[aria-current] { color: #0e3a2f; background: rgb(234 255 243 / .9); }
 .hero-compact { padding-bottom: 60px; }
 .hero-compact .hero-inner { grid-template-areas: "text refresh"; }
 

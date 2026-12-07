@@ -17,11 +17,13 @@ $defaults = [
     'api_key'   => '',
     'vin'       => '',
     'base_url'  => 'https://public.api.connect.skoda-auto.cz',
-    // The API currently allows only 20 requests per hour and VIN – responses are therefore cached.
+    // The API limits requests per hour and VIN (documented: 20, currently reported: 50) – responses are therefore cached.
     'cache_ttl' => 600,            // seconds until the dashboard loads fresh data automatically
     'min_refresh_interval' => 180, // minimum seconds between two manual refreshes
     'cache_dir' => __DIR__ . '/var/cache',
     'timezone'  => 'Europe/Berlin',
+    // Language of the web interface: 'auto' (browser language), 'de' or 'en'. Users can switch it on the page.
+    'language'  => 'auto',
     // Remote commands must be enabled deliberately
     'commands_enabled' => false,
     // S-PIN (4 digits) for the auxiliary heating. Empty = asked for in the browser when starting.
@@ -54,6 +56,7 @@ $fromEnv = array_filter([
     'spin'             => $env('SKODA_SPIN'),
     'commands_enabled' => $bool($env('SKODA_COMMANDS_ENABLED')),
     'timezone'         => $env('SKODA_TIMEZONE'),
+    'language'         => $env('SKODA_LANGUAGE'),
     'cache_ttl'        => $int($env('SKODA_CACHE_TTL')),
     'fetch_interval'   => $int($env('SKODA_FETCH_INTERVAL')),
     'history_retention_days' => $int($env('SKODA_HISTORY_RETENTION_DAYS')),

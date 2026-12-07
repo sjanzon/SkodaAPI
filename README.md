@@ -33,29 +33,44 @@ Parkposition, Klimatisierung, Laden, Ladeprofile). Fernbefehle lassen sich direk
 speichert die Daten regelmäßig in einer Datenbank, und die Weboberfläche stellt sie als Verlauf dar.
 
 - **Dashboard** mit allen Daten, die das Fahrzeug liefert, inklusive Karte der Parkposition
-- **Fernbefehle**: Klimatisierung, Standheizung, aktive Lüftung, Laden, Ladelimit, Lademodus und Ladeprofile
-  (müssen erst freigeschaltet werden)
+- **Fernbefehle**: Klimatisierung, Standheizung, aktive Lüftung, Laden, Ladelimit, Ladestrom, Lademodus und
+  Ladeprofile (müssen erst freigeschaltet werden)
+- **Ladestatus** mit Stecker- und Verriegelungszustand sowie Ladefehlern samt Ursache
 - **Historie** in **SQLite** oder **MySQL/MariaDB**: Diagramme für Kilometerstand, Tank-/Akkustand,
   Reichweite und Ladeleistung, Karte der Parkorte, Tabelle aller Snapshots mit den Rohdaten
 - **Konfigurierbarer Abruf**, standardmäßig alle 10 Minuten
 - Läuft unter **Apache**, **nginx** und in **Docker**
+- Oberfläche auf **Deutsch und Englisch**, umschaltbar auf jeder Seite
 - Responsiv für Desktop und Smartphone, mit hellem und dunklem Farbschema
 - Keine Abhängigkeiten außer PHP-Erweiterungen, kein Composer und kein Build-Schritt
 
 ## API-Stand und Rate-Limit
 
-Das Projekt basiert auf dem **API-Stand vom 29.10.2026**. Zu diesem Zeitpunkt bietet die API einen Lese-Endpoint
-(`GET /api/v1/vehicles/{vin}`) und elf Fernbefehle. Alle sind hier umgesetzt.
+Das Projekt basiert auf der **API-Version 1.3.0** (Stand 07.12.2026). Sie bietet einen Lese-Endpoint
+(`GET /api/v1/vehicles/{vin}`) und zwölf Fernbefehle. Alle sind hier umgesetzt, auch die Neuerungen seit 1.0.0:
+
+- **1.1.0:** Stecker verbunden/getrennt und verriegelt/entriegelt (`plugConnectionState`, `plugLockState`)
+- **1.2.0:** Ladezustand `CHARGING_ERROR` mit Ursache (`chargingErrorReason`). Zusätzlich meldet jede Operation in
+  `vehicleDependentParameters`, welche fahrzeugabhängigen Felder das Fahrzeug unterstützt. Die Oberfläche zeigt
+  z. B. Modus und Zieltemperatur der Standheizung nur an, wenn das Fahrzeug sie meldet. Sonst würde die API
+  den Befehl mit HTTP 422 ablehnen.
+- **1.3.0:** Neuer Befehl **Ladestrom setzen** (`PUT /charging/current`), je nach Fahrzeug als *Reduziert/Maximal*
+  oder in Ampere (5, 10, 13, 32 A). Außerdem sagt jede Operation über `requiresSpin`, ob sie die S-PIN braucht.
+  Die Oberfläche fragt die S-PIN danach ab.
+
+Welche Daten und Befehle tatsächlich verfügbar sind, hängt vom Fahrzeug ab. Ein Verbrenner liefert z. B. keine
+Ladedaten. Nicht unterstützte Befehle stehen eingeklappt unter *Weitere API-Befehle*.
 
 - Dokumentation von Škoda: <https://public.api.connect.skoda-auto.cz/docs>
 - API-Referenz (Swagger UI): <https://public.api.connect.skoda-auto.cz/docs/swagger-ui/index.html>
 
-> **Rate-Limit:** Derzeit erlaubt die API **20 Anfragen pro Stunde und Fahrzeug (VIN)**. Laut Škoda ist
-> dieser Wert noch nicht final und kann sich ändern. Fehlerantworten (z. B. 5xx) zählen mit, Antworten mit
-> 401/403 nicht. Bei Überschreitung antwortet die API mit HTTP 429.
+> **Rate-Limit:** Die Dokumentation nennt **20 Anfragen pro Stunde und Fahrzeug (VIN)**, die API meldet in
+> den Antwort-Headern derzeit aber **50** (Stand 07.12.2026). Laut Škoda ist der Wert nicht final. Maßgeblich
+> sind die Header `RateLimit-Limit` und `RateLimit-Remaining`. Das Dashboard zeigt sie unten an. Fehlerantworten
+> (z. B. 5xx) zählen mit, Antworten mit 401/403 nicht. Bei Überschreitung antwortet die API mit HTTP 429.
 
 Damit das Kontingent reicht, wird jede Antwort zwischengespeichert (`var/cache`). Der Cronjob verbraucht
-bei 10 Minuten Intervall 6 Anfragen pro Stunde. Für das Dashboard und Fernbefehle bleiben 14 übrig. Wenn
+bei 10 Minuten Intervall 6 Anfragen pro Stunde. Für das Dashboard und Fernbefehle bleibt der Rest. Wenn
 das Dashboard ohnehin frische Daten lädt, landen sie ebenfalls in der Historie, und der nächste Cron-Abruf
 wird übersprungen. So geht keine Anfrage verloren.
 
@@ -102,6 +117,7 @@ cp config.local.example.php config.local.php
 | `commands_enabled`       | `SKODA_COMMANDS_ENABLED`       | `false`                | Fernbefehle freischalten                                                        |
 | `spin`                   | `SKODA_SPIN`                   | leer                   | S-PIN für die Standheizung; leer bedeutet Abfrage im Browser                    |
 | `timezone`               | `SKODA_TIMEZONE`               | `Europe/Berlin`        | Zeitzone für die Anzeige                                                        |
+| `language`               | `SKODA_LANGUAGE`               | `auto`                 | Sprache der Oberfläche: `auto` (Browsersprache), `de` oder `en`                 |
 | `fetch_interval`         | `SKODA_FETCH_INTERVAL`         | `600`                  | Sekunden zwischen zwei gespeicherten Snapshots (**10 Minuten**)                 |
 | `history_retention_days` | `SKODA_HISTORY_RETENTION_DAYS` | `0`                    | Snapshots nach so vielen Tagen löschen (`0` = nie)                              |
 | `cache_ttl`              | `SKODA_CACHE_TTL`              | `600`                  | So lange zeigt das Dashboard zwischengespeicherte Daten (Sekunden)              |
@@ -248,6 +264,10 @@ Statt der Umgebungsvariablen kannst du auch eine `config.local.php` einbinden. D
   gefahrene Strecke, erkannte Tankvorgänge, Diagramme mit Tooltip, eine Karte aller Parkorte und eine
   Tabelle der Snapshots. Über *Details* lässt sich die vollständige API-Antwort eines Snapshots anzeigen.
   Lücken in den Diagrammen bedeuten, dass in diesem Zeitraum keine Daten abgerufen wurden.
+- **Sprache:** Oben rechts lässt sich zwischen Deutsch (DE) und Englisch (EN) wechseln. Die Wahl merkt sich
+  ein Cookie. Ohne Wahl gilt `language` aus der Konfiguration, bei `auto` die Sprache des Browsers.
+  Zahlen und Datumsangaben folgen der gewählten Sprache. Die Ausgaben von `bin/fetch.php` sind deutsch
+  (bzw. englisch bei `language = en`).
 
 ## Sicherheit
 
@@ -272,6 +292,8 @@ src/Database.php            PDO-Verbindung (SQLite/MySQL) und Schema
 src/SnapshotRepository.php  Snapshots speichern und auswerten
 src/bootstrap.php           Gemeinsamer Start für Web und CLI
 src/view.php                Hilfsfunktionen für die Darstellung (inkl. Diagramme)
+src/i18n.php                Sprachwahl und Übersetzungsfunktion t()
+src/lang/en.php             Englische Übersetzungen (Schlüssel ist der deutsche Text)
 templates/                  HTML-Templates
 deploy/                     Vorlagen für Apache, nginx und Cron
 docs/screenshots/           Screenshots für diese README
@@ -308,30 +330,48 @@ the data in a database at regular intervals, and the web interface shows it as a
 
 - **Dashboard** with all the data the vehicle provides, including a map of the parking position
 - **Remote commands**: air conditioning, auxiliary heating, active ventilation, charging, charge limit,
-  charge mode and charging profiles (have to be enabled first)
+  charging current, charge mode and charging profiles (have to be enabled first)
+- **Charging status** with plug connection and lock state, and charging errors with their cause
 - **History** in **SQLite** or **MySQL/MariaDB**: charts for odometer, fuel/battery level, range and charging
   power, a map of parking places, and a table of all snapshots with the raw data
 - **Configurable fetching**, every 10 minutes by default
 - Runs on **Apache**, **nginx** and in **Docker**
+- Interface in **German and English**, switchable on every page
 - Responsive for desktop and smartphone, with light and dark colour scheme
 - No dependencies apart from PHP extensions, no Composer and no build step
 
-> The user interface is in German.
+> The user interface is available in German and English. With the default setting it follows the browser
+> language and can be switched at the top right.
 
 ## API version and rate limit
 
-The project is based on the **API as of 29 October 2026**. At that time the API offers one read endpoint
-(`GET /api/v1/vehicles/{vin}`) and eleven remote commands. All of them are implemented here.
+The project is based on **API version 1.3.0** (as of 7 December 2026). It offers one read endpoint
+(`GET /api/v1/vehicles/{vin}`) and twelve remote commands. All of them are implemented here, including the
+changes since 1.0.0:
+
+- **1.1.0:** plug connected/disconnected and locked/unlocked (`plugConnectionState`, `plugLockState`)
+- **1.2.0:** charging state `CHARGING_ERROR` with its cause (`chargingErrorReason`). In addition, every operation
+  lists in `vehicleDependentParameters` which vehicle-dependent fields the vehicle supports. The interface
+  shows e.g. the mode and target temperature of the auxiliary heating only if the vehicle lists them.
+  Otherwise the API would reject the command with HTTP 422.
+- **1.3.0:** new command **set charging current** (`PUT /charging/current`), depending on the vehicle as
+  *reduced/maximum* or in amperes (5, 10, 13, 32 A). Every operation also states with `requiresSpin` whether it
+  needs the S-PIN. The interface asks for the S-PIN accordingly.
+
+Which data and commands are actually available depends on the vehicle. A combustion car, for example, provides
+no charging data. Unsupported commands are collapsed under *Further API commands*.
 
 - Škoda documentation: <https://public.api.connect.skoda-auto.cz/docs>
 - API reference (Swagger UI): <https://public.api.connect.skoda-auto.cz/docs/swagger-ui/index.html>
 
-> **Rate limit:** The API currently allows **20 requests per hour per vehicle (VIN)**. According to Škoda
-> this value is not final and may change. Error responses (e.g. 5xx) count, 401/403 responses do not. When the
-> limit is exceeded, the API responds with HTTP 429.
+> **Rate limit:** The documentation states **20 requests per hour per vehicle (VIN)**, but the API currently
+> reports **50** in its response headers (as of 7 December 2026). According to Škoda the value is not final.
+> The headers `RateLimit-Limit` and `RateLimit-Remaining` are authoritative. The dashboard shows them at the
+> bottom. Error responses (e.g. 5xx) count, 401/403 responses do not. When the limit is exceeded, the API
+> responds with HTTP 429.
 
 To make the quota last, every response is cached (`var/cache`). With a 10 minute interval the cron job uses
-6 requests per hour, which leaves 14 for the dashboard and remote commands. When the dashboard loads fresh
+6 requests per hour, which leaves the rest for the dashboard and remote commands. When the dashboard loads fresh
 data anyway, it is stored in the history as well and the next cron fetch is skipped, so no request is wasted.
 
 ## Creating an API key
@@ -375,6 +415,7 @@ cp config.local.example.php config.local.php
 | `commands_enabled`       | `SKODA_COMMANDS_ENABLED`       | `false`                | Enable remote commands                                                         |
 | `spin`                   | `SKODA_SPIN`                   | empty                  | S-PIN for the auxiliary heating; empty means it is asked for in the browser   |
 | `timezone`               | `SKODA_TIMEZONE`               | `Europe/Berlin`        | Time zone for display                                                          |
+| `language`               | `SKODA_LANGUAGE`               | `auto`                 | Interface language: `auto` (browser language), `de` or `en`                    |
 | `fetch_interval`         | `SKODA_FETCH_INTERVAL`         | `600`                  | Seconds between two stored snapshots (**10 minutes**)                          |
 | `history_retention_days` | `SKODA_HISTORY_RETENTION_DAYS` | `0`                    | Delete snapshots after this many days (`0` = never)                            |
 | `cache_ttl`              | `SKODA_CACHE_TTL`              | `600`                  | How long the dashboard shows cached data (seconds)                             |
@@ -512,12 +553,16 @@ prepared, commented out, in `docker-compose.yml`.
 
 ## Web interface
 
-- **Übersicht / Dashboard** (`/`): current vehicle state and remote commands. *Aktualisieren* (refresh)
-  loads new data from the API, at most every 3 minutes.
-- **Verlauf / History** (`/history.php`): period of 24 hours, 7 days, 30 days, 1 year or everything. The
+- **Overview** (`/`): current vehicle state and remote commands. *Refresh* loads new data from the API, at
+  most every 3 minutes.
+- **History** (`/history.php`): period of 24 hours, 7 days, 30 days, 1 year or everything. The
   page shows the distance driven, detected refuelling stops, charts with tooltips, a map of all parking
   places and a table of snapshots. *Details* shows the complete API response of a snapshot. Gaps in the
   charts mean that no data was fetched during that time.
+- **Language:** switch between German (DE) and English (EN) at the top right. The choice is stored in a
+  cookie. Without a choice, `language` from the configuration applies, and with `auto` the browser language.
+  Numbers and dates follow the selected language. The output of `bin/fetch.php` is German (or English with
+  `language = en`).
 
 ## Security
 
@@ -541,6 +586,8 @@ src/Database.php            PDO connection (SQLite/MySQL) and schema
 src/SnapshotRepository.php  Storing and evaluating snapshots
 src/bootstrap.php           Shared setup for web and CLI
 src/view.php                View helpers (including charts)
+src/i18n.php                Language selection and translation function t()
+src/lang/en.php             English translations (the key is the German text)
 templates/                  HTML templates
 deploy/                     Templates for Apache, nginx and cron
 docs/screenshots/           Screenshots for this README

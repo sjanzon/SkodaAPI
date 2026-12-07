@@ -28,6 +28,21 @@ $battery = $charging['status']['battery'] ?? null;
 
 $supportedOps = isset($vehicle['operations']) ? array_column($vehicle['operations'], 'name') : null;
 $isSupported = static fn (string $op): bool => $supportedOps === null || in_array($op, $supportedOps, true);
+$operations = $supportedOps === null ? [] : array_column($vehicle['operations'], null, 'name');
+
+/** Whether the operation needs the S-PIN (requiresSpin since API 1.3.0, otherwise the known list) */
+$requiresSpin = static fn (string $op): bool =>
+    (bool) ($operations[$op]['requiresSpin'] ?? in_array($op, SkodaClient::SPIN_OPERATIONS, true));
+
+/**
+ * Request fields of an operation that the vehicle supports (vehicleDependentParameters, API 1.2.0).
+ * null = unknown because the vehicle does not report the operation – then every field is offered.
+ */
+$dependentParams = static fn (string $op): ?array => isset($operations[$op])
+    ? array_column($operations[$op]['vehicleDependentParameters'] ?? [], 'name')
+    : null;
+$allowsParam = static fn (string $op, string $param): bool =>
+    ($params = $dependentParams($op)) === null || in_array($param, $params, true);
 
 // Unsupported parts are not a problem – only show real outages/deactivations.
 $apiWarnings = array_values(array_filter(
@@ -47,37 +62,44 @@ $commandsEnabled = $client->commandsEnabled();
 $off = $commandsEnabled ? '' : ' disabled';
 $spinConfigured = trim((string) ($config['spin'] ?? '')) !== '';
 
-/** Form for a remote command; the buttons live outside and reference it via form="…" */
-$form = static function (string $op, string $fields = '', string $class = '', string $idSuffix = '') use ($csrf): string {
-    $confirm = e((OPERATION_LABELS[$op] ?? $op) . ' jetzt ausführen?');
+/**
+ * Form for a remote command; the buttons live outside and reference it via form="…".
+ * Operations with S-PIN ask for it in a dialog after submitting, unless it is configured.
+ */
+$form = static function (string $op, string $fields = '', string $class = '', string $idSuffix = '') use ($csrf, $requiresSpin, $spinConfigured): string {
+    $confirm = te('{label} jetzt ausführen?', ['label' => t(OPERATION_LABELS[$op] ?? $op)]);
+    $spin = $requiresSpin($op)
+        ? '<input type="hidden" name="needsSpin" value="1">' . ($spinConfigured ? '' : '<input type="hidden" name="spin" data-spin>')
+        : '';
     return '<form method="post" id="cmd-' . e($op . $idSuffix) . '" class="cmd ' . $class . '" data-confirm="' . $confirm . '">'
         . '<input type="hidden" name="csrf" value="' . e($csrf) . '">'
         . '<input type="hidden" name="operation" value="' . e($op) . '">'
+        . $spin
         . $fields
         . '</form>';
 };
 
 /** Button that submits the form of a command */
 $button = static fn (string $op, string $text, string $variant = 'primary'): string =>
-    '<button class="btn btn-' . $variant . '" form="cmd-' . e($op) . '"' . $off . '>' . e($text) . '</button>';
+    '<button class="btn btn-' . $variant . '" form="cmd-' . e($op) . '"' . $off . '>' . te($text) . '</button>';
 
 /** Slider with value display; the API does not define the limits, these are common values */
 $slider = static function (string $label, string $name, float $min, float $max, float $step, float $value, string $unit) use ($off): string {
     $value = max($min, min($max, $value));
     $decimals = fmod($step, 1.0) === 0.0 ? 0 : 1;
-    return '<label class="slider"><span>' . e($label) . '<output>' . e(num($value, $decimals)) . ' ' . e($unit) . '</output></span>'
+    return '<label class="slider"><span>' . te($label) . '<output>' . e(num($value, $decimals)) . ' ' . te($unit) . '</output></span>'
         . '<input type="range" name="' . e($name) . '" min="' . $min . '" max="' . $max . '" step="' . $step . '" value="' . $value . '"'
-        . ' data-unit="' . e($unit) . '" data-decimals="' . $decimals . '"' . $off . '></label>';
+        . ' data-unit="' . te($unit) . '" data-decimals="' . $decimals . '"' . $off . '></label>';
 };
 
-$pageTitle = $vehicle['name'] ?? 'Mein Škoda';
+$pageTitle = $vehicle['name'] ?? t('Mein Škoda');
 ?>
 <!doctype html>
-<html lang="de">
+<html lang="<?= e(lang()) ?>" data-locale="<?= e(jsLocale()) ?>">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= e($pageTitle) ?> · Fahrzeugdaten</title>
+    <title><?= e($pageTitle) ?> · <?= te('Fahrzeugdaten') ?></title>
     <?php if (isset($lat, $lon)): ?>
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
               integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
@@ -90,15 +112,10 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
 <body>
 
 <header class="hero">
-    <?php if ($historyEnabled): ?>
-        <nav class="topnav" aria-label="Seiten">
-            <a href="./" aria-current="page">Übersicht</a>
-            <a href="history.php">Verlauf</a>
-        </nav>
-    <?php endif; ?>
+    <?= topNav('dashboard', $historyEnabled) ?>
     <div class="hero-inner">
         <div class="hero-text">
-            <p class="eyebrow">Fahrzeugübersicht</p>
+            <p class="eyebrow"><?= te('Fahrzeugübersicht') ?></p>
             <h1><?= e($pageTitle) ?></h1>
             <div class="identity">
                 <?php if (!empty($vehicle['licensePlate'])): ?>
@@ -111,7 +128,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                     <?php if (isset($overall['locked'])): ?>
                         <li class="summary-<?= tone($overall['locked']) ?>">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 <?= $overall['locked'] === 'NO' ? '7.5-2' : '8 0v3' ?>"/></svg>
-                            <?= $overall['locked'] === 'YES' ? 'Verriegelt' : ($overall['locked'] === 'NO' ? 'Nicht verriegelt' : 'Verriegelung unbekannt') ?>
+                            <?= te($overall['locked'] === 'YES' ? 'Verriegelt' : ($overall['locked'] === 'NO' ? 'Nicht verriegelt' : 'Verriegelung unbekannt')) ?>
                         </li>
                     <?php endif; ?>
                     <?php if (isset($park['state'])): ?>
@@ -123,7 +140,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                     <?php if (isset($status['carCapturedTimestamp']) || isset($odo['carCapturedTimestamp'])): ?>
                         <li class="summary-muted">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                            Fahrzeug meldete <?= ago($status['carCapturedTimestamp'] ?? $odo['carCapturedTimestamp']) ?>
+                            <?= te('Fahrzeug meldete') ?> <?= ago($status['carCapturedTimestamp'] ?? $odo['carCapturedTimestamp']) ?>
                         </li>
                     <?php endif; ?>
                 </ul>
@@ -132,9 +149,9 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <?php if (!empty($vehicle['renderUrl'])): ?>
             <img class="hero-car" src="<?= e($vehicle['renderUrl']) ?>" alt="<?= e($pageTitle) ?>">
         <?php endif; ?>
-        <a class="btn btn-ghost refresh" href="?refresh=1" title="Daten neu vom Fahrzeug laden">
+        <a class="btn btn-ghost refresh" href="?refresh=1" title="<?= te('Daten neu vom Fahrzeug laden') ?>">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
-            Aktualisieren
+            <?= te('Aktualisieren') ?>
         </a>
     </div>
 </header>
@@ -160,8 +177,8 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
     <?php if (!$data): ?>
         <?php $p = $result['problem'] ?? []; ?>
         <div class="alert alert-error">
-            <strong>Abruf fehlgeschlagen (HTTP <?= e($result['status']) ?>)</strong><br>
-            <?= e($p['detail'] ?? $p['title'] ?? 'Unbekannter Fehler') ?>
+            <strong><?= te('Abruf fehlgeschlagen (HTTP {status})', ['status' => $result['status']]) ?></strong><br>
+            <?= e($p['detail'] ?? $p['title'] ?? t('Unbekannter Fehler')) ?>
         </div>
     <?php else: ?>
 
@@ -169,12 +186,12 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
     <section class="kpis">
         <?php if (isset($odo['mileageInKm'])): ?>
             <article class="card kpi">
-                <header class="card-head"><h2>Kilometerstand</h2><span class="meta"><?= ago($odo['carCapturedTimestamp'] ?? null) ?></span></header>
+                <header class="card-head"><h2><?= te('Kilometerstand') ?></h2><span class="meta"><?= ago($odo['carCapturedTimestamp'] ?? null) ?></span></header>
                 <div class="kpi-body">
-                    <div class="odometer" aria-label="<?= e(num($odo['mileageInKm'])) ?> Kilometer">
+                    <div class="odometer" aria-label="<?= e(num($odo['mileageInKm'])) ?> <?= te('Kilometer') ?>">
                         <?php foreach (str_split(str_pad((string) $odo['mileageInKm'], 6, '0', STR_PAD_LEFT)) as $digit): ?><span><?= e($digit) ?></span><?php endforeach; ?>
                     </div>
-                    <span class="kpi-unit">Kilometer</span>
+                    <span class="kpi-unit"><?= te('Kilometer') ?></span>
                 </div>
             </article>
         <?php endif; ?>
@@ -184,7 +201,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
             <?php if ($level === null && !isset($engine['remainingRangeInKm'])) continue; ?>
             <?php $isElectric = ($engine['engineType'] ?? '') === 'ELECTRIC'; ?>
             <article class="card kpi kpi-gauge">
-                <header class="card-head"><h2><?= $isElectric ? 'Akku' : 'Tank' ?></h2><?= chip($engine['engineType'] ?? null) ?></header>
+                <header class="card-head"><h2><?= te($isElectric ? 'Akku' : 'Tank') ?></h2><?= chip($engine['engineType'] ?? null) ?></header>
                 <div class="kpi-body">
                     <?= gauge($level !== null ? (float) $level : null, $level !== null ? num($level) : '–', '%', isset($engine['remainingRangeInKm']) ? num($engine['remainingRangeInKm']) . ' km' : '', $isElectric ? 'gauge-electric' : 'gauge-fuel') ?>
                 </div>
@@ -193,7 +210,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
 
         <?php if ($battery && !$engines): ?>
             <article class="card kpi kpi-gauge">
-                <header class="card-head"><h2>Akku</h2></header>
+                <header class="card-head"><h2><?= te('Akku') ?></h2></header>
                 <div class="kpi-body">
                     <?= gauge(isset($battery['stateOfChargeInPercent']) ? (float) $battery['stateOfChargeInPercent'] : null, num($battery['stateOfChargeInPercent'] ?? null), '%', isset($battery['remainingCruisingRangeInMeters']) ? num($battery['remainingCruisingRangeInMeters'] / 1000) . ' km' : '', 'gauge-electric') ?>
                 </div>
@@ -202,11 +219,11 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
 
         <?php if (isset($fuel['totalRangeInKm'])): ?>
             <article class="card kpi">
-                <header class="card-head"><h2>Reichweite</h2><span class="meta"><?= ago($fuel['carCapturedTimestamp'] ?? null) ?></span></header>
+                <header class="card-head"><h2><?= te('Reichweite') ?></h2><span class="meta"><?= ago($fuel['carCapturedTimestamp'] ?? null) ?></span></header>
                 <div class="kpi-body">
                     <svg class="kpi-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21 9 3M20 21 15 3M12 5v2M12 11v2M12 17v2"/></svg>
                     <span class="kpi-number"><?= num($fuel['totalRangeInKm']) ?></span>
-                    <span class="kpi-unit">Kilometer</span>
+                    <span class="kpi-unit"><?= te('Kilometer') ?></span>
                     <?php if (isset($fuel['adBlueRange'])): ?>
                         <span class="kpi-note">AdBlue reicht für <?= num($fuel['adBlueRange']) ?> km</span>
                     <?php endif; ?>
@@ -219,7 +236,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <!-- Vehicle status -->
         <?php if ($status): ?>
             <article class="card card-status">
-                <header class="card-head"><h2>Fahrzeugstatus</h2><span class="meta"><?= ago($status['carCapturedTimestamp'] ?? null) ?></span></header>
+                <header class="card-head"><h2><?= te('Fahrzeugstatus') ?></h2><span class="meta"><?= ago($status['carCapturedTimestamp'] ?? null) ?></span></header>
                 <div class="status-layout">
                     <?= carDiagram($overall, $detail) ?>
                     <ul class="status-list">
@@ -235,15 +252,15 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                             'Licht' => $overall['lights'] ?? null,
                         ];
                         $rowLabel = static fn (string $name, string $value): string => match (true) {
-                            $name === 'Verriegelung' => ['YES' => 'Verriegelt', 'NO' => 'Entriegelt'][$value] ?? label($value),
-                            $name === 'Türen & Klappen' && $value === 'YES' => 'Verriegelt & zu',
-                            $name === 'Türen & Klappen' && $value === 'NO' => 'Zu, nicht verriegelt',
+                            $name === 'Verriegelung' => t(['YES' => 'Verriegelt', 'NO' => 'Entriegelt'][$value] ?? label($value)),
+                            $name === 'Türen & Klappen' && $value === 'YES' => t('Verriegelt & zu'),
+                            $name === 'Türen & Klappen' && $value === 'NO' => t('Zu, nicht verriegelt'),
                             default => label($value),
                         };
                         ?>
                         <?php foreach ($rows as $name => $value): ?>
                             <?php if ($value === null || ($value === 'UNSUPPORTED')) continue; ?>
-                            <li><span><?= e($name) ?></span><?= chip($value, $rowLabel($name, $value)) ?></li>
+                            <li><span><?= te($name) ?></span><?= chip($value, $rowLabel($name, $value)) ?></li>
                         <?php endforeach; ?>
                     </ul>
                 </div>
@@ -253,21 +270,21 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <!-- Parking position -->
         <?php if ($park): ?>
             <article class="card card-map">
-                <header class="card-head"><h2>Parkposition</h2><?= chip($park['state'] ?? null) ?></header>
+                <header class="card-head"><h2><?= te('Parkposition') ?></h2><?= chip($park['state'] ?? null) ?></header>
                 <?php if ($lat !== null && $lon !== null): ?>
-                    <div class="map" id="parking-map" role="img" aria-label="Karte der Parkposition"
+                    <div class="map" id="parking-map" role="img" aria-label="<?= te('Karte der Parkposition') ?>"
                          data-lat="<?= e(sprintf('%F', $lat)) ?>" data-lon="<?= e(sprintf('%F', $lon)) ?>"
                          data-label="<?= e($park['formattedAddress'] ?? $pageTitle) ?>"></div>
                     <?php if (!empty($park['formattedAddress'])): ?><p class="address"><?= e($park['formattedAddress']) ?></p><?php endif; ?>
                     <p class="links">
                         <span class="mono"><?= e(sprintf('%.5F, %.5F', $lat, $lon)) ?></span>
-                        <a href="https://www.google.com/maps/dir/?api=1&amp;destination=<?= e(sprintf('%F,%F', $lat, $lon)) ?>" target="_blank" rel="noopener">Route planen</a>
-                        <a href="https://www.openstreetmap.org/?mlat=<?= e($lat) ?>&amp;mlon=<?= e($lon) ?>#map=17/<?= e($lat) ?>/<?= e($lon) ?>" target="_blank" rel="noopener">Große Karte</a>
+                        <a href="https://www.google.com/maps/dir/?api=1&amp;destination=<?= e(sprintf('%F,%F', $lat, $lon)) ?>" target="_blank" rel="noopener"><?= te('Route planen') ?></a>
+                        <a href="https://www.openstreetmap.org/?mlat=<?= e($lat) ?>&amp;mlon=<?= e($lon) ?>#map=17/<?= e($lat) ?>/<?= e($lon) ?>" target="_blank" rel="noopener"><?= te('Große Karte') ?></a>
                     </p>
                 <?php elseif (($park['state'] ?? '') === 'IN_MOTION'): ?>
                     <div class="empty">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17h14M7 17l1.5-5h7L17 17M6 17v2M18 17v2"/><circle cx="8" cy="15" r=".5"/><circle cx="16" cy="15" r=".5"/></svg>
-                        Das Fahrzeug ist gerade unterwegs – eine Parkposition gibt es erst nach dem Abstellen.
+                        <?= te('Das Fahrzeug ist gerade unterwegs – eine Parkposition gibt es erst nach dem Abstellen.') ?>
                     </div>
                 <?php endif; ?>
             </article>
@@ -276,16 +293,16 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <!-- Air conditioning -->
         <?php if ($ac): ?>
             <article class="card">
-                <header class="card-head"><h2>Klimatisierung</h2><?= chip($ac['state'] ?? null) ?></header>
+                <header class="card-head"><h2><?= te('Klimatisierung') ?></h2><?= chip($ac['state'] ?? null) ?></header>
                 <?php if (isset($ac['targetTemperature'])): ?>
-                    <p class="big temp"><?= temperature($ac['targetTemperature']) ?><small>Ziel</small></p>
+                    <p class="big temp"><?= temperature($ac['targetTemperature']) ?><small><?= te('Ziel') ?></small></p>
                 <?php endif; ?>
                 <dl class="facts">
-                    <?php if (!empty($ac['estimatedReachOfTargetTemperatureAt'])): ?><dt>Ziel erreicht</dt><dd><?= fmtTime($ac['estimatedReachOfTargetTemperatureAt']) ?></dd><?php endif; ?>
-                    <?php if (isset($ac['airConditioningWithoutExternalPower'])): ?><dt>Ohne Ladekabel</dt><dd><?= $ac['airConditioningWithoutExternalPower'] ? 'Erlaubt' : 'Nicht erlaubt' ?></dd><?php endif; ?>
-                    <?php if (isset($ac['airConditioningAtUnlock'])): ?><dt>Start beim Entriegeln</dt><dd><?= $ac['airConditioningAtUnlock'] ? 'Ja' : 'Nein' ?></dd><?php endif; ?>
+                    <?php if (!empty($ac['estimatedReachOfTargetTemperatureAt'])): ?><dt><?= te('Ziel erreicht') ?></dt><dd><?= fmtTime($ac['estimatedReachOfTargetTemperatureAt']) ?></dd><?php endif; ?>
+                    <?php if (isset($ac['airConditioningWithoutExternalPower'])): ?><dt><?= te('Ohne Ladekabel') ?></dt><dd><?= te($ac['airConditioningWithoutExternalPower'] ? 'Erlaubt' : 'Nicht erlaubt') ?></dd><?php endif; ?>
+                    <?php if (isset($ac['airConditioningAtUnlock'])): ?><dt><?= te('Start beim Entriegeln') ?></dt><dd><?= te($ac['airConditioningAtUnlock'] ? 'Ja' : 'Nein') ?></dd><?php endif; ?>
                     <?php foreach (['front' => 'Frontscheibenheizung', 'rear' => 'Heckscheibenheizung'] as $k => $name): ?>
-                        <?php if (isset($ac['windowHeating'][$k]) && $ac['windowHeating'][$k] !== 'UNSUPPORTED'): ?><dt><?= e($name) ?></dt><dd><?= chip($ac['windowHeating'][$k]) ?></dd><?php endif; ?>
+                        <?php if (isset($ac['windowHeating'][$k]) && $ac['windowHeating'][$k] !== 'UNSUPPORTED'): ?><dt><?= te($name) ?></dt><dd><?= chip($ac['windowHeating'][$k]) ?></dd><?php endif; ?>
                     <?php endforeach; ?>
                 </dl>
                 <p class="meta"><?= ago($ac['carCapturedTimestamp'] ?? null) ?></p>
@@ -295,14 +312,14 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <!-- Auxiliary heating -->
         <?php if ($aux): ?>
             <article class="card">
-                <header class="card-head"><h2>Standheizung</h2><?= chip($aux['state'] ?? null) ?></header>
+                <header class="card-head"><h2><?= te('Standheizung') ?></h2><?= chip($aux['state'] ?? null) ?></header>
                 <?php if (isset($aux['targetTemperature'])): ?>
-                    <p class="big temp"><?= temperature($aux['targetTemperature']) ?><small>Ziel</small></p>
+                    <p class="big temp"><?= temperature($aux['targetTemperature']) ?><small><?= te('Ziel') ?></small></p>
                 <?php endif; ?>
                 <dl class="facts">
-                    <?php if (isset($aux['startMode'])): ?><dt>Modus</dt><dd><?= e(['HEATING' => 'Heizen', 'VENTILATION' => 'Lüften'][$aux['startMode']] ?? $aux['startMode']) ?></dd><?php endif; ?>
-                    <?php if (isset($aux['durationInSeconds'])): ?><dt>Laufzeit</dt><dd><?= num($aux['durationInSeconds'] / 60) ?> Min.</dd><?php endif; ?>
-                    <?php if (!empty($aux['estimatedReachOfTargetTemperatureAt'])): ?><dt>Ziel erreicht</dt><dd><?= fmtTime($aux['estimatedReachOfTargetTemperatureAt']) ?></dd><?php endif; ?>
+                    <?php if (isset($aux['startMode'])): ?><dt><?= te('Modus') ?></dt><dd><?= te(['HEATING' => 'Heizen', 'VENTILATION' => 'Lüften'][$aux['startMode']] ?? $aux['startMode']) ?></dd><?php endif; ?>
+                    <?php if (isset($aux['durationInSeconds'])): ?><dt><?= te('Laufzeit') ?></dt><dd><?= num($aux['durationInSeconds'] / 60) ?> <?= te('Min.') ?></dd><?php endif; ?>
+                    <?php if (!empty($aux['estimatedReachOfTargetTemperatureAt'])): ?><dt><?= te('Ziel erreicht') ?></dt><dd><?= fmtTime($aux['estimatedReachOfTargetTemperatureAt']) ?></dd><?php endif; ?>
                 </dl>
                 <p class="meta"><?= ago($aux['carCapturedTimestamp'] ?? null) ?></p>
             </article>
@@ -311,9 +328,9 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <!-- Active ventilation -->
         <?php if ($vent): ?>
             <article class="card">
-                <header class="card-head"><h2>Aktive Lüftung</h2><?= chip($vent['state'] ?? null) ?></header>
+                <header class="card-head"><h2><?= te('Aktive Lüftung') ?></h2><?= chip($vent['state'] ?? null) ?></header>
                 <dl class="facts">
-                    <?php if (isset($vent['durationInSeconds'])): ?><dt>Laufzeit</dt><dd><?= num($vent['durationInSeconds'] / 60) ?> Min.</dd><?php endif; ?>
+                    <?php if (isset($vent['durationInSeconds'])): ?><dt><?= te('Laufzeit') ?></dt><dd><?= num($vent['durationInSeconds'] / 60) ?> <?= te('Min.') ?></dd><?php endif; ?>
                 </dl>
                 <p class="meta"><?= ago($vent['carCapturedTimestamp'] ?? null) ?></p>
             </article>
@@ -323,35 +340,42 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <?php if ($charging): ?>
             <?php $cs = $charging['status'] ?? []; $set = $charging['settings'] ?? []; $soc = $battery['stateOfChargeInPercent'] ?? null; $target = $set['targetStateOfChargeInPercent'] ?? null; ?>
             <article class="card card-wide">
-                <header class="card-head"><h2>Laden</h2><?= chip($cs['state'] ?? null) ?></header>
+                <header class="card-head"><h2><?= te('Laden') ?></h2><?= chip($cs['state'] ?? null) ?></header>
+                <?php if (($cs['state'] ?? '') === 'CHARGING_ERROR'): ?>
+                    <div class="alert alert-warn">
+                        <strong><?= te('Ladefehler') ?></strong>
+                        <?= isset($cs['chargingErrorReason']) ? e(label($cs['chargingErrorReason'])) : te('Das Fahrzeug meldet keine Ursache.') ?>
+                    </div>
+                <?php endif; ?>
                 <?php if ($soc !== null): ?>
                     <div class="soc">
                         <div class="soc-bar">
                             <div class="soc-fill<?= ($cs['state'] ?? '') === 'CHARGING' ? ' is-charging' : '' ?>" style="width: <?= max(0, min(100, (int) $soc)) ?>%"></div>
-                            <?php if ($target !== null): ?><div class="soc-target" style="left: <?= max(0, min(100, (int) $target)) ?>%" title="Ladeziel <?= e($target) ?> %"></div><?php endif; ?>
+                            <?php if ($target !== null): ?><div class="soc-target" style="left: <?= max(0, min(100, (int) $target)) ?>%" title="<?= te('Ladeziel') ?> <?= e($target) ?> %"></div><?php endif; ?>
                         </div>
                         <div class="soc-legend">
-                            <span><strong><?= num($soc) ?> %</strong> geladen</span>
-                            <?php if ($target !== null): ?><span>Ziel <?= num($target) ?> %</span><?php endif; ?>
+                            <span><strong><?= num($soc) ?> %</strong> <?= te('geladen') ?></span>
+                            <?php if ($target !== null): ?><span><?= te('Ziel') ?> <?= num($target) ?> %</span><?php endif; ?>
                         </div>
                     </div>
                 <?php endif; ?>
                 <div class="stat-row">
-                    <?php if (isset($battery['remainingCruisingRangeInMeters'])): ?><div><span><?= num($battery['remainingCruisingRangeInMeters'] / 1000) ?> km</span><small>E-Reichweite</small></div><?php endif; ?>
-                    <?php if (isset($cs['chargePowerInKw'])): ?><div><span><?= num($cs['chargePowerInKw'], 1) ?> kW</span><small>Ladeleistung</small></div><?php endif; ?>
-                    <?php if (isset($cs['chargingRateInKilometersPerHour'])): ?><div><span><?= num($cs['chargingRateInKilometersPerHour']) ?> km/h</span><small>Ladegeschwindigkeit</small></div><?php endif; ?>
-                    <?php if (isset($cs['remainingTimeToFullyChargedInMinutes'])): ?><div><span><?= e(sprintf('%d:%02d h', intdiv($cs['remainingTimeToFullyChargedInMinutes'], 60), $cs['remainingTimeToFullyChargedInMinutes'] % 60)) ?></span><small>Restzeit</small></div><?php endif; ?>
+                    <?php if (isset($battery['remainingCruisingRangeInMeters'])): ?><div><span><?= num($battery['remainingCruisingRangeInMeters'] / 1000) ?> km</span><small><?= te('E-Reichweite') ?></small></div><?php endif; ?>
+                    <?php if (isset($cs['chargePowerInKw'])): ?><div><span><?= num($cs['chargePowerInKw'], 1) ?> kW</span><small><?= te('Ladeleistung') ?></small></div><?php endif; ?>
+                    <?php if (isset($cs['chargingRateInKilometersPerHour'])): ?><div><span><?= num($cs['chargingRateInKilometersPerHour']) ?> km/h</span><small><?= te('Ladegeschwindigkeit') ?></small></div><?php endif; ?>
+                    <?php if (isset($cs['remainingTimeToFullyChargedInMinutes'])): ?><div><span><?= e(sprintf('%d:%02d h', intdiv($cs['remainingTimeToFullyChargedInMinutes'], 60), $cs['remainingTimeToFullyChargedInMinutes'] % 60)) ?></span><small><?= te('Restzeit') ?></small></div><?php endif; ?>
                 </div>
                 <dl class="facts">
-                    <?php if (!empty($cs['fullyChargedAt'])): ?><dt>Voll geladen</dt><dd><?= fmtTime($cs['fullyChargedAt']) ?></dd><?php endif; ?>
-                    <?php if (isset($cs['chargeType']) && $cs['chargeType'] !== 'OFF'): ?><dt>Ladeart</dt><dd><?= e($cs['chargeType']) ?></dd><?php endif; ?>
-                    <?php if (isset($cs['plugConnectionState'])): ?><dt>Ladekabel</dt><dd><?= chip($cs['plugConnectionState']) ?></dd><?php endif; ?>
-                    <?php if (isset($cs['plugLockState'])): ?><dt>Stecker</dt><dd><?= chip($cs['plugLockState']) ?></dd><?php endif; ?>
-                    <?php if (isset($set['preferredChargeMode'])): ?><dt>Lademodus</dt><dd><?= e(label($set['preferredChargeMode'])) ?></dd><?php endif; ?>
-                    <?php if (isset($set['chargingCareMode'])): ?><dt>Akkuschonung</dt><dd><?= chip($set['chargingCareMode']) ?><?= isset($set['batteryCareModeTargetValueInPercent']) ? ' <small>(' . num($set['batteryCareModeTargetValueInPercent']) . ' %)</small>' : '' ?></dd><?php endif; ?>
-                    <?php if (isset($set['maxChargeCurrentAc'])): ?><dt>AC-Ladestrom</dt><dd><?= e(label($set['maxChargeCurrentAc'])) ?><?= isset($set['maxChargeCurrentAcAmpere']) ? ' (' . num($set['maxChargeCurrentAcAmpere']) . ' A)' : '' ?></dd><?php endif; ?>
-                    <?php if (isset($set['autoUnlockPlugWhenCharged'])): ?><dt>Stecker entriegeln</dt><dd><?= e(label($set['autoUnlockPlugWhenCharged'])) ?></dd><?php endif; ?>
-                    <?php if (!empty($charging['isVehicleInSavedLocation'])): ?><dt>Standort</dt><dd>Gespeicherter Ladeort</dd><?php endif; ?>
+                    <?php if (!empty($cs['fullyChargedAt'])): ?><dt><?= te('Voll geladen') ?></dt><dd><?= fmtTime($cs['fullyChargedAt']) ?></dd><?php endif; ?>
+                    <?php if (isset($cs['chargeType']) && $cs['chargeType'] !== 'OFF'): ?><dt><?= te('Ladeart') ?></dt><dd><?= e($cs['chargeType']) ?></dd><?php endif; ?>
+                    <?php if (isset($cs['chargingErrorReason'])): ?><dt><?= te('Fehlerursache') ?></dt><dd><?= chip('CHARGING_ERROR', label($cs['chargingErrorReason'])) ?></dd><?php endif; ?>
+                    <?php if (isset($cs['plugConnectionState'])): ?><dt><?= te('Ladekabel') ?></dt><dd><?= chip($cs['plugConnectionState']) ?></dd><?php endif; ?>
+                    <?php if (isset($cs['plugLockState'])): ?><dt><?= te('Stecker') ?></dt><dd><?= chip($cs['plugLockState']) ?></dd><?php endif; ?>
+                    <?php if (isset($set['preferredChargeMode'])): ?><dt><?= te('Lademodus') ?></dt><dd><?= e(label($set['preferredChargeMode'])) ?></dd><?php endif; ?>
+                    <?php if (isset($set['chargingCareMode'])): ?><dt><?= te('Akkuschonung') ?></dt><dd><?= chip($set['chargingCareMode']) ?><?= isset($set['batteryCareModeTargetValueInPercent']) ? ' <small>(' . num($set['batteryCareModeTargetValueInPercent']) . ' %)</small>' : '' ?></dd><?php endif; ?>
+                    <?php if (isset($set['maxChargeCurrentAc'])): ?><dt><?= te('AC-Ladestrom') ?></dt><dd><?= e(label($set['maxChargeCurrentAc'])) ?><?= isset($set['maxChargeCurrentAcAmpere']) ? ' (' . num($set['maxChargeCurrentAcAmpere']) . ' A)' : '' ?></dd><?php endif; ?>
+                    <?php if (isset($set['autoUnlockPlugWhenCharged'])): ?><dt><?= te('Stecker entriegeln') ?></dt><dd><?= e(label($set['autoUnlockPlugWhenCharged'])) ?></dd><?php endif; ?>
+                    <?php if (!empty($charging['isVehicleInSavedLocation'])): ?><dt><?= te('Standort') ?></dt><dd><?= te('Gespeicherter Ladeort') ?></dd><?php endif; ?>
                 </dl>
                 <p class="meta"><?= ago($charging['carCapturedTimestamp'] ?? null) ?></p>
             </article>
@@ -360,23 +384,23 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         <!-- Charging profiles -->
         <?php if ($profiles): ?>
             <article class="card card-full">
-                <header class="card-head"><h2>Ladeprofile</h2><span class="meta"><?= ago($vehicle['chargingProfiles']['carCapturedTimestamp'] ?? null) ?></span></header>
+                <header class="card-head"><h2><?= te('Ladeprofile') ?></h2><span class="meta"><?= ago($vehicle['chargingProfiles']['carCapturedTimestamp'] ?? null) ?></span></header>
                 <div class="profiles">
                     <?php foreach ($profiles as $profile): $ps = $profile['settings'] ?? []; $isHere = ($currentProfile['id'] ?? null) === ($profile['id'] ?? false); ?>
                         <section class="profile<?= $isHere ? ' is-current' : '' ?>">
-                            <h3><?= e($profile['name'] ?? 'Profil') ?> <?= $isHere ? '<span class="chip chip-active">Fahrzeug hier</span>' : '' ?></h3>
+                            <h3><?= e($profile['name'] ?? t('Profil')) ?> <?= $isHere ? '<span class="chip chip-active">' . te('Fahrzeug hier') . '</span>' : '' ?></h3>
                             <dl class="facts">
-                                <?php if (isset($ps['targetStateOfChargeInPercent'])): ?><dt>Ladeziel</dt><dd><?= num($ps['targetStateOfChargeInPercent']) ?> %</dd><?php endif; ?>
-                                <?php if (!empty($ps['minBatteryStateOfCharge']['enabled'])): ?><dt>Sofort laden unter</dt><dd><?= num($ps['minBatteryStateOfCharge']['minimumBatteryStateOfChargeInPercent'] ?? null) ?> %</dd><?php endif; ?>
-                                <?php if (isset($ps['maxChargingCurrent'])): ?><dt>Ladestrom</dt><dd><?= e(label($ps['maxChargingCurrent'])) ?></dd><?php endif; ?>
-                                <?php if ($isHere && isset($currentProfile['nextChargingTime'])): ?><dt>Nächste Ladung</dt><dd><?= e($currentProfile['nextChargingTime']) ?> Uhr</dd><?php endif; ?>
+                                <?php if (isset($ps['targetStateOfChargeInPercent'])): ?><dt><?= te('Ladeziel') ?></dt><dd><?= num($ps['targetStateOfChargeInPercent']) ?> %</dd><?php endif; ?>
+                                <?php if (!empty($ps['minBatteryStateOfCharge']['enabled'])): ?><dt><?= te('Sofort laden unter') ?></dt><dd><?= num($ps['minBatteryStateOfCharge']['minimumBatteryStateOfChargeInPercent'] ?? null) ?> %</dd><?php endif; ?>
+                                <?php if (isset($ps['maxChargingCurrent'])): ?><dt><?= te('Ladestrom') ?></dt><dd><?= e(label($ps['maxChargingCurrent'])) ?></dd><?php endif; ?>
+                                <?php if ($isHere && isset($currentProfile['nextChargingTime'])): ?><dt><?= te('Nächste Ladung') ?></dt><dd><?= te('{time} Uhr', ['time' => $currentProfile['nextChargingTime']]) ?></dd><?php endif; ?>
                             </dl>
                             <?php if (!empty($profile['timers'])): ?>
                                 <ul class="timers">
                                     <?php foreach ($profile['timers'] as $timer): ?>
                                         <li class="<?= !empty($timer['enabled']) ? 'is-on' : 'is-off' ?>">
                                             <strong><?= e($timer['time'] ?? '--:--') ?></strong>
-                                            <span><?= e(($timer['type'] ?? '') === 'ONE_OFF' ? label($timer['oneOffDay'] ?? null) . ' (einmalig)' : implode(' ', array_map('label', $timer['recurringOn'] ?? []))) ?></span>
+                                            <span><?= e(($timer['type'] ?? '') === 'ONE_OFF' ? label($timer['oneOffDay'] ?? null) . ' (' . t('einmalig') . ')' : implode(' ', array_map('label', $timer['recurringOn'] ?? []))) ?></span>
                                         </li>
                                     <?php endforeach; ?>
                                 </ul>
@@ -384,7 +408,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                             <?php if (!empty($profile['preferredChargingTimes'])): ?>
                                 <ul class="timers">
                                     <?php foreach ($profile['preferredChargingTimes'] as $slot): ?>
-                                        <li class="<?= !empty($slot['enabled']) ? 'is-on' : 'is-off' ?>"><strong><?= e($slot['startTime'] ?? '') ?>–<?= e($slot['endTime'] ?? '') ?></strong><span>Bevorzugt</span></li>
+                                        <li class="<?= !empty($slot['enabled']) ? 'is-on' : 'is-off' ?>"><strong><?= e($slot['startTime'] ?? '') ?>–<?= e($slot['endTime'] ?? '') ?></strong><span><?= te('Bevorzugt') ?></span></li>
                                     <?php endforeach; ?>
                                 </ul>
                             <?php endif; ?>
@@ -398,11 +422,11 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
     <!-- Remote commands -->
     <section class="card commands">
         <header class="card-head">
-            <h2>Fernbefehle</h2>
-            <?php if (!$commandsEnabled): ?><span class="chip chip-muted">Deaktiviert</span><?php endif; ?>
+            <h2><?= te('Fernbefehle') ?></h2>
+            <?php if (!$commandsEnabled): ?><span class="chip chip-muted"><?= te('Deaktiviert') ?></span><?php endif; ?>
         </header>
         <p class="meta">
-            Befehle werden vom Fahrzeug asynchron ausgeführt und zählen zum Rate-Limit.
+            <?= te('Befehle werden vom Fahrzeug asynchron ausgeführt und zählen zum Rate-Limit.') ?>
         </p>
 
         <?php
@@ -429,18 +453,18 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
             $settings = $profile['settings'] ?? [];
             $days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
             $switch = static fn (string $name, bool $checked, string $text, bool $hideText = false): string =>
-                '<label class="switch' . ($hideText ? ' switch-bare' : '') . '"><span' . ($hideText ? ' class="visually-hidden"' : '') . '>' . e($text) . '</span>'
+                '<label class="switch' . ($hideText ? ' switch-bare' : '') . '"><span' . ($hideText ? ' class="visually-hidden"' : '') . '>' . te($text) . '</span>'
                 . '<input type="checkbox" role="switch" name="' . e($name) . '" value="1"' . ($checked ? ' checked' : '') . $off . '></label>';
             $segmented = static function (string $legend, string $name, array $options, string $current) use ($off): string {
                 $html = '';
                 foreach ($options as $value => $text) {
-                    $html .= '<label><input type="radio" name="' . e($name) . '" value="' . e($value) . '"' . ($value === $current ? ' checked' : '') . $off . '><span>' . e($text) . '</span></label>';
+                    $html .= '<label><input type="radio" name="' . e($name) . '" value="' . e($value) . '"' . ($value === $current ? ' checked' : '') . $off . '><span>' . te($text) . '</span></label>';
                 }
-                return '<fieldset class="segmented"><legend>' . e($legend) . '</legend><div class="seg">' . $html . '</div></fieldset>';
+                return '<fieldset class="segmented"><legend>' . te($legend) . '</legend><div class="seg">' . $html . '</div></fieldset>';
             };
 
             // General
-            $general = '<label class="field">Name<input type="text" name="p[name]" maxlength="40" required value="' . e($profile['name'] ?? '') . '"' . $off . '></label>'
+            $general = '<label class="field">' . te('Name') . '<input type="text" name="p[name]" maxlength="40" required value="' . e($profile['name'] ?? '') . '"' . $off . '></label>'
                 . $slider('Ladeziel', 'p[target]', 50, 100, 10, (int) ($settings['targetStateOfChargeInPercent'] ?? 80), '%');
             if (isset($settings['minBatteryStateOfCharge'])) {
                 $min = $settings['minBatteryStateOfCharge'];
@@ -458,9 +482,9 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
             $times = '';
             foreach ($profile['preferredChargingTimes'] ?? [] as $i => $slot) {
                 $times .= '<div class="slot">' . $switch("p[times][$i][enabled]", !empty($slot['enabled']), 'Ladezeit aktiv', true)
-                    . '<input type="time" name="p[times][' . $i . '][start]" value="' . e($slot['startTime'] ?? '') . '" aria-label="Beginn" required' . $off . '>'
-                    . '<span class="slot-sep">bis</span>'
-                    . '<input type="time" name="p[times][' . $i . '][end]" value="' . e($slot['endTime'] ?? '') . '" aria-label="Ende" required' . $off . '></div>';
+                    . '<input type="time" name="p[times][' . $i . '][start]" value="' . e($slot['startTime'] ?? '') . '" aria-label="' . te('Beginn') . '" required' . $off . '>'
+                    . '<span class="slot-sep">' . te('bis') . '</span>'
+                    . '<input type="time" name="p[times][' . $i . '][end]" value="' . e($slot['endTime'] ?? '') . '" aria-label="' . te('Ende') . '" required' . $off . '></div>';
             }
 
             // Timers
@@ -475,26 +499,26 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                 }
                 $timers .= '<div class="timer-edit" data-timer>'
                     . '<div class="timer-row">' . $switch("p[timers][$i][enabled]", !empty($timer['enabled']), 'Timer aktiv', true)
-                    . '<input type="time" name="p[timers][' . $i . '][time]" value="' . e($timer['time'] ?? '') . '" aria-label="Uhrzeit" required' . $off . '>'
+                    . '<input type="time" name="p[timers][' . $i . '][time]" value="' . e($timer['time'] ?? '') . '" aria-label="' . te('Uhrzeit') . '" required' . $off . '>'
                     . $segmented('Wiederholung', "p[timers][$i][type]", ['ONE_OFF' => 'Einmalig', 'RECURRING' => 'Wöchentlich'], $type) . '</div>'
-                    . '<div class="days" role="group" aria-label="Wochentage">' . $chips . '</div></div>';
+                    . '<div class="days" role="group" aria-label="' . te('Wochentage') . '">' . $chips . '</div></div>';
             }
 
-            $schedule = '<section class="profile-part"><h4>Bevorzugte Ladezeiten</h4>'
-                . ($times ?: '<p class="empty-inline">Keine Ladezeiten angelegt.</p>') . '</section>'
-                . '<section class="profile-part"><h4>Timer</h4>'
-                . ($timers ?: '<p class="empty-inline">Keine Timer angelegt.</p>') . '</section>';
+            $schedule = '<section class="profile-part"><h4>' . te('Bevorzugte Ladezeiten') . '</h4>'
+                . ($times ?: '<p class="empty-inline">' . te('Keine Ladezeiten angelegt.') . '</p>') . '</section>'
+                . '<section class="profile-part"><h4>' . te('Timer') . '</h4>'
+                . ($timers ?: '<p class="empty-inline">' . te('Keine Timer angelegt.') . '</p>') . '</section>';
 
             return $form('updateChargingProfile',
                 '<input type="hidden" name="base" value="' . e(json_encode($profile, JSON_UNESCAPED_UNICODE)) . '">'
-                . '<div class="profile-editor"><section class="profile-part"><h4>Allgemein</h4>' . $general . '</section>'
+                . '<div class="profile-editor"><section class="profile-part"><h4>' . te('Allgemein') . '</h4>' . $general . '</section>'
                 . '<div class="profile-part-group">' . $schedule . '</div></div>'
-                . '<div class="cg-actions"><button class="btn btn-primary"' . $off . '>Profil speichern</button></div>',
+                . '<div class="cg-actions"><button class="btn btn-primary"' . $off . '>' . te('Profil speichern') . '</button></div>',
                 'profile-form', '-' . $index);
         };
 
         /** Box for a command group: header with status, settings, Stop/Start always at the bottom */
-        $renderGroup = static function (string $key, string $title, bool $unsupported) use ($form, $button, $profileEditor, $slider, $icons, $ac, $aux, $vent, $charging, $profiles, $off, $spinConfigured): string {
+        $renderGroup = static function (string $key, string $title, bool $unsupported) use ($form, $button, $profileEditor, $slider, $icons, $ac, $aux, $vent, $charging, $profiles, $off, $allowsParam, $dependentParams): string {
             $state = match ($key) {
                 'airConditioning' => $ac['state'] ?? null,
                 'auxiliaryHeating' => $aux['state'] ?? null,
@@ -509,7 +533,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                 case 'airConditioning':
                     $settings = $form('startAirConditioning',
                         $slider('Zieltemperatur', 'temperature', 16, 29.5, 0.5, (float) ($ac['targetTemperature']['value'] ?? 21), '°C')
-                        . '<label class="switch"><span>Auch ohne Stromanschluss</span><input type="checkbox" role="switch" name="withoutExternalPower" value="1"'
+                        . '<label class="switch"><span>' . te('Auch ohne Stromanschluss') . '</span><input type="checkbox" role="switch" name="withoutExternalPower" value="1"'
                         . (($ac['airConditioningWithoutExternalPower'] ?? true) ? ' checked' : '') . $off . '></label>');
                     $hidden = $form('stopAirConditioning');
                     $actions = $button('stopAirConditioning', 'Stoppen', 'secondary') . $button('startAirConditioning', 'Starten');
@@ -518,13 +542,12 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                     $mode = ($aux['startMode'] ?? '') === 'VENTILATION' ? 'VENTILATION' : 'HEATING';
                     $segments = '';
                     foreach (['HEATING' => 'Heizen', 'VENTILATION' => 'Lüften'] as $value => $text) {
-                        $segments .= '<label><input type="radio" name="startMode" value="' . $value . '"' . ($value === $mode ? ' checked' : '') . $off . '><span>' . $text . '</span></label>';
+                        $segments .= '<label><input type="radio" name="startMode" value="' . $value . '"' . ($value === $mode ? ' checked' : '') . $off . '><span>' . te($text) . '</span></label>';
                     }
+                    // Mode and target temperature only if the vehicle supports them (otherwise HTTP 422)
                     $settings = $form('startAuxiliaryHeating',
-                        // Without an S-PIN in the configuration a dialog asks for it after submitting
-                        ($spinConfigured ? '' : '<input type="hidden" name="spin" data-spin>')
-                        . '<fieldset class="segmented"><legend>Modus</legend><div class="seg">' . $segments . '</div></fieldset>'
-                        . $slider('Zieltemperatur', 'temperature', 16, 29.5, 0.5, (float) ($aux['targetTemperature']['value'] ?? 21), '°C')
+                        ($allowsParam('startAuxiliaryHeating', 'startMode') ? '<fieldset class="segmented"><legend>' . te('Modus') . '</legend><div class="seg">' . $segments . '</div></fieldset>' : '')
+                        . ($allowsParam('startAuxiliaryHeating', 'targetTemperature') ? $slider('Zieltemperatur', 'temperature', 16, 29.5, 0.5, (float) ($aux['targetTemperature']['value'] ?? 21), '°C') : '')
                         . $slider('Laufzeit', 'duration', 10, 60, 10, isset($aux['durationInSeconds']) ? intdiv((int) $aux['durationInSeconds'], 60) : 30, 'Min.'));
                     $hidden = $form('stopAuxiliaryHeating');
                     $actions = $button('stopAuxiliaryHeating', 'Stoppen', 'secondary') . $button('startAuxiliaryHeating', 'Starten');
@@ -539,19 +562,44 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                     foreach ($modes as $mode) {
                         $modeOptions .= '<option value="' . e($mode) . '"' . ($mode === ($charging['settings']['preferredChargeMode'] ?? '') ? ' selected' : '') . '>' . e(label($mode)) . '</option>';
                     }
+                    $chargingSettings = $charging['settings'] ?? [];
+                    // The vehicle names the one field it accepts; unknown: guess from the reported settings
+                    $currentParams = $dependentParams('setChargingCurrent');
+                    $currentField = match (true) {
+                        $currentParams === null => isset($chargingSettings['maxChargeCurrentAcAmpere']) ? 'maxChargingCurrentAmpere' : 'chargingCurrent',
+                        in_array('maxChargingCurrentAmpere', $currentParams, true) => 'maxChargingCurrentAmpere',
+                        in_array('chargingCurrent', $currentParams, true) => 'chargingCurrent',
+                        default => null,
+                    };
+                    $currentOptions = '';
+                    if ($currentField === 'maxChargingCurrentAmpere') {
+                        foreach (SkodaClient::CHARGING_CURRENT_AMPERES as $ampere) {
+                            $currentOptions .= '<option value="' . $ampere . '"' . ($ampere === ($chargingSettings['maxChargeCurrentAcAmpere'] ?? 32) ? ' selected' : '') . '>' . $ampere . ' A</option>';
+                        }
+                    } else {
+                        foreach (SkodaClient::CHARGING_CURRENTS as $value) {
+                            $currentOptions .= '<option value="' . $value . '"' . ($value === ($chargingSettings['maxChargeCurrentAc'] ?? 'MAXIMUM') ? ' selected' : '') . '>' . e(label($value)) . '</option>';
+                        }
+                    }
                     $settings = $form('setChargingLimit',
-                            $slider('Ladeziel', 'limit', 50, 100, 10, (int) ($charging['settings']['targetStateOfChargeInPercent'] ?? 80), '%')
-                            . '<button class="btn btn-secondary btn-small"' . $off . '>Setzen</button>', 'inline')
+                            $slider('Ladeziel', 'limit', 50, 100, 10, (int) ($chargingSettings['targetStateOfChargeInPercent'] ?? 80), '%')
+                            . '<button class="btn btn-secondary btn-small"' . $off . '>' . te('Setzen') . '</button>', 'inline')
+                        . ($currentField !== null
+                            ? $form('setChargingCurrent',
+                                '<label class="field">' . te('Ladestrom') . '<select name="' . $currentField . '"' . $off . '>' . $currentOptions . '</select></label>'
+                                . '<button class="btn btn-secondary btn-small"' . $off . '>' . te('Setzen') . '</button>', 'inline')
+                            // Empty list: the vehicle's charging settings could not be retrieved right now
+                            : '<p class="empty-inline">' . te('Ladestrom: Das Fahrzeug meldet seine Ladeeinstellungen gerade nicht – später erneut versuchen.') . '</p>')
                         . $form('setChargeMode',
-                            '<label class="field">Lademodus<select name="chargeMode"' . $off . '>' . $modeOptions . '</select></label>'
-                            . '<button class="btn btn-secondary btn-small"' . $off . '>Setzen</button>', 'inline');
+                            '<label class="field">' . te('Lademodus') . '<select name="chargeMode"' . $off . '>' . $modeOptions . '</select></label>'
+                            . '<button class="btn btn-secondary btn-small"' . $off . '>' . te('Setzen') . '</button>', 'inline');
                     $hidden = $form('startCharging') . $form('stopCharging');
                     $actions = $button('stopCharging', 'Stoppen', 'secondary') . $button('startCharging', 'Starten');
                     break;
                 case 'chargingProfiles':
                     // Without profiles from the vehicle show an example so the editor is visible
                     $list = $profiles ?: [[
-                        'id' => 0, 'name' => 'Zuhause',
+                        'id' => 0, 'name' => t('Zuhause'),
                         'settings' => [
                             'targetStateOfChargeInPercent' => 80, 'maxChargingCurrent' => 'MAXIMUM', 'autoUnlockPlugWhenCharged' => 'OFF',
                             'minBatteryStateOfCharge' => ['enabled' => false, 'minimumBatteryStateOfChargeInPercent' => 20],
@@ -560,14 +608,14 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                         'timers' => [['id' => 1, 'enabled' => true, 'time' => '07:00', 'type' => 'RECURRING', 'recurringOn' => ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY']]],
                     ]];
                     foreach (array_values($list) as $i => $profile) {
-                        $settings .= (count($list) > 1 ? '<h4 class="profile-title">' . e($profile['name'] ?? 'Profil') . '</h4>' : '') . $profileEditor($profile, $i);
+                        $settings .= (count($list) > 1 ? '<h4 class="profile-title">' . e($profile['name'] ?? t('Profil')) . '</h4>' : '') . $profileEditor($profile, $i);
                     }
                     break;
             }
 
             return '<div class="command-group' . ($unsupported ? ' is-unsupported' : '') . '">'
                 . '<header class="cg-head"><span class="cg-icon"><svg viewBox="0 0 24 24" aria-hidden="true">' . ($icons[$key] ?? '') . '</svg></span>'
-                . '<h3>' . e($title) . '</h3>' . chip($state) . '</header>'
+                . '<h3>' . te($title) . '</h3>' . chip($state) . '</header>'
                 . ($settings !== '' ? '<div class="cg-settings">' . $settings . '</div>' : '')
                 . ($actions !== '' ? '<div class="cg-actions">' . $actions . '</div>' : '')
                 . ($hidden !== '' ? '<div hidden>' . $hidden . '</div>' : '')
@@ -576,7 +624,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         ?>
 
         <?php if (!$commandsEnabled): ?>
-            <div class="alert alert-info">Zum Freischalten in <code>config.local.php</code> <code>'commands_enabled' =&gt; true</code> setzen.</div>
+            <div class="alert alert-info"><?= t('Zum Freischalten in {file} {setting} setzen.', ['file' => '<code>config.local.php</code>', 'setting' => "<code>'commands_enabled' =&gt; true</code>"]) ?></div>
         <?php endif; ?>
 
         <?php if ($groups['supported']): ?>
@@ -586,13 +634,13 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
                 <?php endforeach; ?>
             </div>
         <?php else: ?>
-            <p class="empty-inline">Dieses Fahrzeug meldet keine unterstützten Fernbefehle.</p>
+            <p class="empty-inline"><?= te('Dieses Fahrzeug meldet keine unterstützten Fernbefehle.') ?></p>
         <?php endif; ?>
 
         <?php if ($groups['unsupported']): ?>
             <details class="more">
-                <summary>Weitere API-Befehle <span class="chip chip-muted">vom Fahrzeug nicht unterstützt</span></summary>
-                <p class="meta">Diese Befehle sind implementiert, das Fahrzeug meldet sie aber nicht als unterstützt. Ein Aufruf endet voraussichtlich mit HTTP 422.</p>
+                <summary><?= te('Weitere API-Befehle') ?> <span class="chip chip-muted"><?= te('vom Fahrzeug nicht unterstützt') ?></span></summary>
+                <p class="meta"><?= te('Diese Befehle sind implementiert, das Fahrzeug meldet sie aber nicht als unterstützt. Ein Aufruf endet voraussichtlich mit HTTP 422.') ?></p>
                 <div class="command-groups<?= $gridClass($groups['unsupported']) ?>">
                     <?php foreach ($groups['unsupported'] as $key => $title): ?>
                         <?= $renderGroup($key, $title, true) ?>
@@ -615,32 +663,32 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         ?>
         <div class="footer-stats">
             <div>
-                <small>Daten geladen</small>
-                <span><?= isset($result['fetchedAt']) ? e(date('d.m.Y H:i', $result['fetchedAt'])) : '–' ?></span>
-                <em><?= !empty($result['fromCache']) ? 'aus dem Cache' : 'live von der API' ?></em>
+                <small><?= te('Daten geladen') ?></small>
+                <span><?= isset($result['fetchedAt']) ? e(date(dateFormat(), $result['fetchedAt'])) : '–' ?></span>
+                <em><?= te(!empty($result['fromCache']) ? 'aus dem Cache' : 'live von der API') ?></em>
             </div>
             <?php if ($remaining !== null && $limit > 0): ?>
                 <div>
-                    <small>Anfragen übrig</small>
+                    <small><?= te('Anfragen übrig') ?></small>
                     <span><?= $remaining ?> / <?= $limit ?></span>
                     <div class="meter"><div style="width: <?= round(100 * $remaining / $limit) ?>%" class="<?= $remaining <= 3 ? 'is-low' : '' ?>"></div></div>
-                    <?php if ($resetAt && $resetAt > time()): ?><em>volles Kontingent um <?= e(date('H:i', $resetAt)) ?></em><?php endif; ?>
+                    <?php if ($resetAt && $resetAt > time()): ?><em><?= te('volles Kontingent um {time}', ['time' => date('H:i', $resetAt)]) ?></em><?php endif; ?>
                 </div>
             <?php endif; ?>
             <?php if ($expires): ?>
                 <div>
-                    <small>API-Key gültig bis</small>
-                    <span><?= e($expires->format('d.m.Y')) ?></span>
-                    <em class="<?= $daysLeft !== null && $daysLeft < 14 ? 'warn' : '' ?>">noch <?= e($daysLeft) ?> Tage</em>
+                    <small><?= te('API-Key gültig bis') ?></small>
+                    <span><?= e($expires->format(dateFormat(false))) ?></span>
+                    <em class="<?= $daysLeft !== null && $daysLeft < 14 ? 'warn' : '' ?>"><?= te('noch {days} Tage', ['days' => $daysLeft]) ?></em>
                 </div>
             <?php endif; ?>
         </div>
         <?php if ($data): ?>
             <details class="raw">
-                <summary>Rohdaten der API</summary>
-                <h3>Antwort-Header <small>HTTP <?= e($result['status'] ?? '–') ?></small></h3>
+                <summary><?= te('Rohdaten der API') ?></summary>
+                <h3><?= te('Antwort-Header') ?> <small>HTTP <?= e($result['status'] ?? '–') ?></small></h3>
                 <pre><?php foreach ($h as $name => $value) { echo e($name), ': ', e($value), "\n"; } ?></pre>
-                <h3>Body (JSON)</h3>
+                <h3><?= te('Body (JSON)') ?></h3>
                 <pre><?= e(json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)) ?></pre>
             </details>
         <?php endif; ?>
@@ -650,22 +698,22 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
 
 <dialog id="spin-dialog" class="spin-dialog" aria-labelledby="spin-title">
     <form method="dialog">
-        <h2 id="spin-title">S-PIN eingeben</h2>
+        <h2 id="spin-title"><?= te('S-PIN eingeben') ?></h2>
         <p class="meta" data-spin-label></p>
-        <div class="spin-dots" aria-live="polite" aria-label="Eingegebene Ziffern"><span></span><span></span><span></span><span></span></div>
+        <div class="spin-dots" aria-live="polite" aria-label="<?= te('Eingegebene Ziffern') ?>"><span></span><span></span><span></span><span></span></div>
         <div class="keypad">
             <?php foreach ([1, 2, 3, 4, 5, 6, 7, 8, 9] as $digit): ?>
                 <button type="button" data-key="<?= $digit ?>"><?= $digit ?></button>
             <?php endforeach; ?>
             <span></span>
             <button type="button" data-key="0">0</button>
-            <button type="button" data-key="back" aria-label="Letzte Ziffer löschen">
+            <button type="button" data-key="back" aria-label="<?= te('Letzte Ziffer löschen') ?>">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5H9l-6 7 6 7h12zM17 9l-6 6M11 9l6 6"/></svg>
             </button>
         </div>
         <div class="spin-actions">
-            <button type="button" class="btn btn-secondary" value="cancel" data-spin-cancel>Abbrechen</button>
-            <button type="button" class="btn btn-primary" data-spin-ok disabled>Ausführen</button>
+            <button type="button" class="btn btn-secondary" value="cancel" data-spin-cancel><?= te('Abbrechen') ?></button>
+            <button type="button" class="btn btn-primary" data-spin-ok disabled><?= te('Ausführen') ?></button>
         </div>
     </form>
 </dialog>
@@ -702,7 +750,7 @@ $pageTitle = $vehicle['name'] ?? 'Mein Škoda';
         var output = input.closest('label').querySelector('output');
         var update = function () {
             var decimals = parseInt(input.dataset.decimals, 10);
-            output.textContent = parseFloat(input.value).toLocaleString('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + ' ' + input.dataset.unit;
+            output.textContent = parseFloat(input.value).toLocaleString(document.documentElement.dataset.locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + ' ' + input.dataset.unit;
             input.style.setProperty('--fill', ((input.value - input.min) / (input.max - input.min) * 100) + '%');
         };
         input.addEventListener('input', update);

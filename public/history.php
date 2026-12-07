@@ -5,7 +5,7 @@ declare(strict_types=1);
 require __DIR__ . '/../src/bootstrap.php';
 require __DIR__ . '/../src/view.php';
 
-/** Selectable periods: key => [label, seconds (null = everything)] */
+/** Selectable periods: key => [German label for t(), seconds (null = everything)] */
 const RANGES = [
     '24h' => ['24 Std.', 86400],
     '7d'  => ['7 Tage', 7 * 86400],
@@ -29,10 +29,10 @@ if ($configError === null) {
     try {
         $repo = createRepository($config);
         if ($repo === null) {
-            $dbError = 'Die Historie ist deaktiviert (config.local.php → db.driver = none).';
+            $dbError = t('Die Historie ist deaktiviert (config.local.php → db.driver = none).');
         }
     } catch (Throwable $ex) {
-        $dbError = 'Keine Verbindung zur Datenbank: ' . $ex->getMessage();
+        $dbError = t('Keine Verbindung zur Datenbank: {detail}', ['detail' => $ex->getMessage()]);
     }
 }
 

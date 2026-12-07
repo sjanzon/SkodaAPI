@@ -6,7 +6,7 @@ declare(strict_types=1);
  * Client for the MyŠkoda Public API.
  *
  * Read: GET /api/v1/vehicles/{vin} (with a file cache because of the rate limit).
- * Write: all remote commands of the API (air conditioning, auxiliary heating, ventilation, charging).
+ * Write: all remote commands of the API 1.3.0 (air conditioning, auxiliary heating, ventilation, charging).
  * They are only executed if $commandsEnabled is set and return HTTP 202 on success.
  */
 final class SkodaClient
@@ -22,9 +22,20 @@ final class SkodaClient
         'startCharging'          => ['POST', '/charging/start', false],
         'stopCharging'           => ['POST', '/charging/stop', false],
         'setChargingLimit'       => ['PUT', '/charging/limit', true],
+        'setChargingCurrent'     => ['PUT', '/charging/current', true],
         'setChargeMode'          => ['PUT', '/charging/mode', true],
         'updateChargingProfile'  => ['PUT', '/charging-profiles/{id}', true],
     ];
+
+    /**
+     * Operations that need the S-PIN in the field `spin`. Since API 1.3.0 every operation in the vehicle data
+     * says so itself (`requiresSpin`); this list is the fallback when that information is missing.
+     */
+    public const SPIN_OPERATIONS = ['startAuxiliaryHeating'];
+
+    /** Values of setChargingCurrent: `chargingCurrent` or `maxChargingCurrentAmpere`, depending on the vehicle */
+    public const CHARGING_CURRENTS = ['REDUCED', 'MAXIMUM'];
+    public const CHARGING_CURRENT_AMPERES = [5, 10, 13, 32];
 
     public const CHARGE_MODES = [
         'MANUAL', 'TIMER', 'TIMER_CHARGING_WITH_CLIMATISATION', 'PREFERRED_CHARGING_TIMES',
@@ -93,6 +104,21 @@ final class SkodaClient
         return $this->command($vin, 'setChargingLimit', ['targetStateOfChargeInPercent' => $targetStateOfChargeInPercent]);
     }
 
+    /**
+     * Sets the charging current (API 1.3.0). Pass 'REDUCED'/'MAXIMUM' for vehicles that list `chargingCurrent`,
+     * an ampere value (5, 10, 13 or 32) for vehicles that list `maxChargingCurrentAmpere` in the
+     * vehicleDependentParameters of their setChargingCurrent operation.
+     */
+    public function setChargingCurrent(string $vin, string|int $current): array
+    {
+        $body = match (true) {
+            is_int($current) && in_array($current, self::CHARGING_CURRENT_AMPERES, true) => ['maxChargingCurrentAmpere' => $current],
+            is_string($current) && in_array($current, self::CHARGING_CURRENTS, true) => ['chargingCurrent' => $current],
+            default => throw new InvalidArgumentException(t('Ungültiger Ladestrom: {value}', ['value' => $current])),
+        };
+        return $this->command($vin, 'setChargingCurrent', $body);
+    }
+
     public function setChargeMode(string $vin, string $chargeMode): array
     {
         return $this->command($vin, 'setChargeMode', ['chargeMode' => $chargeMode]);
@@ -105,7 +131,7 @@ final class SkodaClient
     public function updateChargingProfile(string $vin, array $profile): array
     {
         if (!isset($profile['id'])) {
-            throw new InvalidArgumentException('Das Ladeprofil benötigt eine id.');
+            throw new InvalidArgumentException(t('Das Ladeprofil benötigt eine id.'));
         }
         return $this->command($vin, 'updateChargingProfile', $profile, ['id' => (string) $profile['id']]);
     }
@@ -119,23 +145,27 @@ final class SkodaClient
     public function command(string $vin, string $operation, ?array $body = null, array $pathParams = []): array
     {
         if (!$this->commandsEnabled) {
-            throw new RuntimeException('Fernbefehle sind deaktiviert (config: commands_enabled).');
+            throw new RuntimeException(t('Fernbefehle sind deaktiviert (config: commands_enabled).'));
         }
         if (!isset(self::COMMANDS[$operation])) {
-            throw new InvalidArgumentException('Unbekannter Befehl: ' . $operation);
+            throw new InvalidArgumentException(t('Unbekannter Befehl: {operation}', ['operation' => $operation]));
         }
         [$method, $suffix, $needsBody] = self::COMMANDS[$operation];
         if ($needsBody && $body === null) {
-            throw new InvalidArgumentException($operation . ' benötigt eine Konfiguration.');
+            throw new InvalidArgumentException(t('{operation} benötigt eine Konfiguration.', ['operation' => $operation]));
+        }
+        if (in_array($operation, self::SPIN_OPERATIONS, true) && !isset($body['spin'])) {
+            throw new InvalidArgumentException(t('{operation} benötigt die S-PIN.', ['operation' => $operation]));
         }
         foreach ($pathParams as $name => $value) {
             $suffix = str_replace('{' . $name . '}', rawurlencode($value), $suffix);
         }
         if (str_contains($suffix, '{')) {
-            throw new InvalidArgumentException($operation . ': Pfadparameter fehlt.');
+            throw new InvalidArgumentException(t('{operation}: Pfadparameter fehlt.', ['operation' => $operation]));
         }
 
-        $result = $this->request($method, '/api/v1/vehicles/' . rawurlencode($vin) . $suffix, $needsBody ? $body : null);
+        // Operations without a required body still get one if it is given, e.g. with the S-PIN
+        $result = $this->request($method, '/api/v1/vehicles/' . rawurlencode($vin) . $suffix, $body);
         // After a command the next page view should load fresh data.
         @unlink($this->cacheFile($vin));
 
@@ -171,14 +201,14 @@ final class SkodaClient
                 $wait = $this->minRefreshInterval - $age;
                 return $cached + [
                     'fromCache' => true,
-                    'notice' => "Daten sind erst {$age} s alt – erneutes Laden ist in {$wait} s möglich (Rate-Limit schonen).",
+                    'notice' => t('Daten sind erst {age} s alt – erneutes Laden ist in {wait} s möglich (Rate-Limit schonen).', ['age' => $age, 'wait' => $wait]),
                 ];
             }
             if ($this->retryBlockedUntil($cached) > time()) {
                 $wait = $this->retryBlockedUntil($cached) - time();
                 return $cached + [
                     'fromCache' => true,
-                    'notice' => "Rate-Limit aktiv – nächster Abruf frühestens in {$wait} s.",
+                    'notice' => t('Rate-Limit aktiv – nächster Abruf frühestens in {wait} s.', ['wait' => $wait]),
                 ];
             }
         }
@@ -199,7 +229,7 @@ final class SkodaClient
             }
             return $cached + [
                 'fromCache' => true,
-                'notice' => 'Aktualisierung fehlgeschlagen (HTTP ' . $result['status'] . ') – es werden die zuletzt geladenen Daten angezeigt.',
+                'notice' => t('Aktualisierung fehlgeschlagen (HTTP {status}) – es werden die zuletzt geladenen Daten angezeigt.', ['status' => $result['status']]),
                 'problem' => $result['problem'],
             ];
         }
@@ -223,7 +253,7 @@ final class SkodaClient
                 $requestHeaders[] = 'Content-Type: application/json';
             }
         } elseif ($method !== 'GET') {
-            throw new InvalidArgumentException('Nicht unterstützte HTTP-Methode: ' . $method);
+            throw new InvalidArgumentException(t('Nicht unterstützte HTTP-Methode: {method}', ['method' => $method]));
         }
 
         $headers = [];
@@ -248,7 +278,7 @@ final class SkodaClient
         if ($body === false) {
             return [
                 'data' => null, 'status' => 0, 'headers' => [], 'fetchedAt' => time(),
-                'problem' => ['title' => 'Verbindungsfehler', 'detail' => $curlError],
+                'problem' => ['title' => t('Verbindungsfehler'), 'detail' => $curlError],
             ];
         }
 

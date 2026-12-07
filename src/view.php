@@ -9,6 +9,34 @@ function e(mixed $value): string
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
+/** Translated and HTML-escaped */
+function te(string $text, array $params = []): string
+{
+    return e(t($text, $params));
+}
+
+/**
+ * Top navigation: pages (only with history) and the language switch.
+ *
+ * @param string $current 'dashboard' or 'history'
+ */
+function topNav(string $current, bool $historyEnabled): string
+{
+    $pages = '';
+    if ($historyEnabled) {
+        foreach (['dashboard' => ['./', 'Übersicht'], 'history' => ['history.php', 'Verlauf']] as $key => [$href, $text]) {
+            $pages .= '<a href="' . $href . '"' . ($key === $current ? ' aria-current="page"' : '') . '>' . te($text) . '</a>';
+        }
+    }
+    $switch = '';
+    foreach (LANGUAGES as $code => $name) {
+        $switch .= '<a href="' . e(languageUrl($code)) . '" hreflang="' . $code . '" lang="' . $code . '" title="' . e($name) . '"'
+            . ($code === lang() ? ' aria-current="true"' : '') . '>' . strtoupper($code) . '</a>';
+    }
+    return '<nav class="topnav" aria-label="' . te('Seiten') . '">' . $pages
+        . '<span class="lang-switch" role="group" aria-label="' . te('Sprache') . '">' . $switch . '</span></nav>';
+}
+
 function toDate(?string $iso): ?DateTimeImmutable
 {
     if (!$iso) {
@@ -23,10 +51,10 @@ function toDate(?string $iso): ?DateTimeImmutable
 
 function fmtTime(?string $iso): string
 {
-    return toDate($iso)?->format('d.m.Y H:i') ?? '–';
+    return toDate($iso)?->format(dateFormat()) ?? '–';
 }
 
-/** "vor 5 Min." with the absolute time as tooltip */
+/** "vor 5 Min." / "5 min ago" with the absolute time as tooltip */
 function ago(?string $iso): string
 {
     $date = toDate($iso);
@@ -35,25 +63,26 @@ function ago(?string $iso): string
     }
     $diff = time() - $date->getTimestamp();
     $text = match (true) {
-        $diff < 0 => 'in ' . relSpan(-$diff),
-        $diff < 60 => 'gerade eben',
-        default => 'vor ' . relSpan($diff),
+        $diff < 0 => t('in {span}', ['span' => relSpan(-$diff)]),
+        $diff < 60 => t('gerade eben'),
+        default => t('vor {span}', ['span' => relSpan($diff)]),
     };
-    return '<time datetime="' . e($date->format(DATE_ATOM)) . '" title="' . e($date->format('d.m.Y H:i:s')) . '">' . e($text) . '</time>';
+    return '<time datetime="' . e($date->format(DATE_ATOM)) . '" title="' . e($date->format(dateFormat(true, true))) . '">' . e($text) . '</time>';
 }
 
 function relSpan(int $seconds): string
 {
     return match (true) {
-        $seconds < 3600 => max(1, intdiv($seconds, 60)) . ' Min.',
-        $seconds < 86400 => intdiv($seconds, 3600) . ' Std.',
-        default => intdiv($seconds, 86400) . ' Tg.',
+        $seconds < 3600 => max(1, intdiv($seconds, 60)) . ' ' . t('Min.'),
+        $seconds < 86400 => intdiv($seconds, 3600) . ' ' . t('Std.'),
+        default => intdiv($seconds, 86400) . ' ' . t('Tg.'),
     };
 }
 
 function num(int|float|null $value, int $decimals = 0): string
 {
-    return $value === null ? '–' : number_format((float) $value, $decimals, ',', '.');
+    [$point, $thousands] = lang() === 'en' ? ['.', ','] : [',', '.'];
+    return $value === null ? '–' : number_format((float) $value, $decimals, $point, $thousands);
 }
 
 function has(?array $data, string ...$keys): bool
@@ -66,6 +95,7 @@ function has(?array $data, string ...$keys): bool
     return false;
 }
 
+/** German labels of the API values; other languages translate them via t() */
 const LABELS = [
     'YES' => 'Ja', 'NO' => 'Nein', 'LOCKED' => 'Verriegelt', 'UNLOCKED' => 'Entriegelt',
     'OPEN' => 'Offen', 'OPENED' => 'Geöffnet', 'TRUNK_OPENED' => 'Kofferraum offen', 'CLOSED' => 'Geschlossen',
@@ -76,18 +106,29 @@ const LABELS = [
     'GASOLINE' => 'Benzin', 'DIESEL' => 'Diesel', 'HYBRID' => 'Hybrid', 'CNG' => 'Erdgas', 'LPG' => 'Autogas', 'ELECTRIC' => 'Elektro',
     'CONNECT_CABLE' => 'Kabel anschließen', 'CHARGING' => 'Lädt', 'CONSERVING' => 'Erhaltungsladung',
     'READY_FOR_CHARGING' => 'Bereit zum Laden', 'DISCHARGING' => 'Entlädt', 'CHARGING_INTERRUPTED' => 'Laden unterbrochen',
+    'CHARGING_ERROR' => 'Ladefehler',
     'CONNECTED' => 'Verbunden', 'DISCONNECTED' => 'Getrennt', 'AC' => 'AC', 'DC' => 'DC',
     'MANUAL' => 'Sofort laden', 'TIMER' => 'Abfahrtszeiten', 'TIMER_CHARGING_WITH_CLIMATISATION' => 'Abfahrtszeiten mit Klima',
     'PREFERRED_CHARGING_TIMES' => 'Bevorzugte Ladezeiten', 'ONLY_OWN_CURRENT' => 'Nur eigener Strom',
     'IMMEDIATE_DISCHARGING' => 'Sofort entladen', 'HOME_STORAGE_CHARGING' => 'Heimspeicher laden',
     'ACTIVATED' => 'Aktiv', 'DEACTIVATED' => 'Inaktiv', 'PERMANENT' => 'Dauerhaft', 'REDUCED' => 'Reduziert', 'MAXIMUM' => 'Maximal',
     'ONE_OFF' => 'Einmalig', 'RECURRING' => 'Wiederkehrend',
+    // Causes of a charging error (chargingErrorReason, API 1.2.0)
+    'CHARGING_TO_DEPARTURE_TIME_FINISHED' => 'Laden bis Abfahrtszeit beendet', 'CHARGING_TO_DEPARTURE_TIME_ACTIVE' => 'Laden bis Abfahrtszeit aktiv',
+    'CHARGING_TO_DEPARTURE_TIME_WAITING' => 'Wartet auf Laden bis Abfahrtszeit',
+    'IMMEDIATELY_CHARGING_FINISHED' => 'Sofortladen beendet', 'IMMEDIATELY_CHARGING_ACTIVE' => 'Sofortladen aktiv',
+    'OPTIMISED_CHARGING_FINISHED' => 'Optimiertes Laden beendet', 'OPTIMISED_CHARGING_ACTIVE' => 'Optimiertes Laden aktiv',
+    'OPTIMISED_CHARGING_WAITING' => 'Wartet auf optimiertes Laden',
+    'IMMEDIATELY_OPTIMISED_CHARGING_ACTIVE' => 'Optimiertes Sofortladen aktiv', 'IMMEDIATELY_OPTIMISED_CHARGING_FINISHED' => 'Optimiertes Sofortladen beendet',
+    'NO_GRID_VOLTAGE' => 'Keine Netzspannung', 'ERROR_LOCK' => 'Fehler der Steckerverriegelung', 'ERROR_CHARGING_SYSTEM' => 'Fehler im Ladesystem',
+    'INITIALIZATION_CHARGING_COMMUNICATION' => 'Ladekommunikation wird aufgebaut', 'EMERGENCY_CHARGING' => 'Notladung',
+    'CHARGING_INTERRUPT_BY_USER' => 'Vom Nutzer unterbrochen', 'PLUG_RELEASABLE' => 'Stecker kann entnommen werden',
     'MONDAY' => 'Mo', 'TUESDAY' => 'Di', 'WEDNESDAY' => 'Mi', 'THURSDAY' => 'Do', 'FRIDAY' => 'Fr', 'SATURDAY' => 'Sa', 'SUNDAY' => 'So',
 ];
 
 function label(?string $value): string
 {
-    return $value === null ? '–' : (LABELS[$value] ?? ucfirst(strtolower(str_replace('_', ' ', $value))));
+    return $value === null ? '–' : (isset(LABELS[$value]) ? t(LABELS[$value]) : ucfirst(strtolower(str_replace('_', ' ', $value))));
 }
 
 /** Colour tone of a status value: ok | warn | active | muted */
@@ -95,7 +136,7 @@ function tone(?string $value): string
 {
     return match ($value) {
         'YES', 'LOCKED', 'CLOSED', 'OFF', 'PARKED', 'COMPLETED', 'CONNECTED', 'ACTIVATED', 'READY_FOR_CHARGING' => 'ok',
-        'NO', 'UNLOCKED', 'OPEN', 'OPENED', 'TRUNK_OPENED', 'ON', 'CHARGING_INTERRUPTED', 'CONNECT_CABLE' => 'warn',
+        'NO', 'UNLOCKED', 'OPEN', 'OPENED', 'TRUNK_OPENED', 'ON', 'CHARGING_INTERRUPTED', 'CHARGING_ERROR', 'CONNECT_CABLE' => 'warn',
         'IN_MOTION', 'COOLING', 'HEATING', 'HEATING_AUXILIARY', 'PREHEATING', 'VENTILATION', 'CHARGING', 'CONSERVING', 'DISCHARGING' => 'active',
         default => 'muted',
     };
@@ -160,8 +201,10 @@ function carDiagram(array $overall, array $detail): string
         ? '<path d="M71 210v-8a9 9 0 0 1 17-4" class="lock-shackle"/>'
         : '<path d="M71 210v-8a9 9 0 0 1 18 0v8" class="lock-shackle"/>';
 
+    $aria = e(t('Fahrzeugstatus von oben'));
+
     return <<<SVG
-        <svg class="car car-lights-{$lights} car-{$locked}" viewBox="0 0 160 330" role="img" aria-label="Fahrzeugstatus von oben">
+        <svg class="car car-lights-{$lights} car-{$locked}" viewBox="0 0 160 330" role="img" aria-label="{$aria}">
             <g class="beams"><path d="M42 24 L26 0 L58 0 Z"/><path d="M118 24 L102 0 L134 0 Z"/></g>
             <!-- Body -->
             <path class="body" d="M80 12 C120 12 136 24 138 60 L140 270 C140 304 124 318 80 318 C36 318 20 304 20 270 L22 60 C24 24 40 12 80 12 Z"/>
@@ -201,7 +244,10 @@ function carDiagram(array $overall, array $detail): string
         SVG;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const MONTHS = [
+    'de' => ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'],
+    'en' => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+];
 
 /**
  * Rounded axis range with 3–6 ticks.
@@ -243,6 +289,7 @@ function timeTicks(int $from, int $to): array
     $span = max(1, $to - $from);
     $start = (new DateTimeImmutable('@' . $from))->setTimezone(new DateTimeZone(date_default_timezone_get()));
     $ticks = [];
+    $dayFormat = lang() === 'en' ? 'd/m' : 'd.m.';
 
     foreach ([1, 2, 3, 6, 12] as $hours) {
         if ($span / ($hours * 3600) > 7) {
@@ -253,7 +300,7 @@ function timeTicks(int $from, int $to): array
             $t = $t->modify('+1 hour');
         }
         for (; $t->getTimestamp() <= $to; $t = $t->modify("+{$hours} hours")) {
-            $ticks[] = [$t->getTimestamp(), $t->format($t->format('H') === '00' ? 'd.m.' : 'H:i')];
+            $ticks[] = [$t->getTimestamp(), $t->format($t->format('H') === '00' ? $dayFormat : 'H:i')];
         }
         return $ticks;
     }
@@ -270,7 +317,7 @@ function timeTicks(int $from, int $to): array
             $t = $t->modify("+{$days} days");
         }
         for (; $t->getTimestamp() <= $to; $t = $t->modify("+{$days} days")) {
-            $ticks[] = [$t->getTimestamp(), $t->format('d.m.')];
+            $ticks[] = [$t->getTimestamp(), $t->format($dayFormat)];
         }
         return $ticks;
     }
@@ -292,7 +339,7 @@ function timeTicks(int $from, int $to): array
         if ($months === 12 && (int) $t->format('Y') % $years !== 0) {
             continue;
         }
-        $ticks[] = [$t->getTimestamp(), $month === 1 ? $t->format('Y') : MONTHS[$month - 1]];
+        $ticks[] = [$t->getTimestamp(), $month === 1 ? $t->format('Y') : (MONTHS[lang()] ?? MONTHS['de'])[$month - 1]];
     }
     return $ticks;
 }
@@ -308,7 +355,7 @@ function timeTicks(int $from, int $to): array
 function lineChart(array $points, int $from, int $to, string $unit, int $decimals = 0, string $class = '', ?array $fixed = null, int $maxGap = 0): string
 {
     if (!$points) {
-        return '<p class="empty-inline">Keine Daten in diesem Zeitraum.</p>';
+        return '<p class="empty-inline">' . e(t('Keine Daten in diesem Zeitraum.')) . '</p>';
     }
     $values = array_column($points, 1);
     [$min, $max, $yTicks] = $fixed

@@ -48,7 +48,7 @@ function runOnce(array $config, bool $force): int
 
     $repo = createRepository($config);
     if ($repo === null) {
-        logLine('ERROR Die Historie ist deaktiviert (db.driver = none).');
+        logLine('ERROR ' . t('Die Historie ist deaktiviert (db.driver = none).'));
         return 2;
     }
 
@@ -65,21 +65,21 @@ function runOnce(array $config, bool $force): int
 
     if ($result['status'] !== 200 || $result['data'] === null) {
         $problem = $result['problem'] ?? [];
-        logLine('ERROR HTTP ' . $result['status'] . ': ' . ($problem['detail'] ?? $problem['title'] ?? 'Unbekannter Fehler'));
+        logLine('ERROR HTTP ' . $result['status'] . ': ' . ($problem['detail'] ?? $problem['title'] ?? t('Unbekannter Fehler')));
         return 1;
     }
 
     $stored = $repo->save($vin, $result, 'cron');
     $remaining = $result['headers']['ratelimit-remaining'] ?? '?';
     if ($stored) {
-        logLine("OK Snapshot gespeichert (Anfragen übrig: {$remaining}).");
+        logLine('OK ' . t('Snapshot gespeichert (Anfragen übrig: {remaining}).', ['remaining' => $remaining]));
     } else {
-        logLine('SKIP ' . ($result['notice'] ?? 'Keine neuen Daten.'));
+        logLine('SKIP ' . ($result['notice'] ?? t('Keine neuen Daten.')));
     }
 
     $deleted = $repo->prune((int) $config['history_retention_days']);
     if ($deleted > 0) {
-        logLine("OK {$deleted} alte Snapshots gelöscht.");
+        logLine('OK ' . t('{count} alte Snapshots gelöscht.', ['count' => $deleted]));
     }
 
     return 0;
@@ -88,7 +88,7 @@ function runOnce(array $config, bool $force): int
 if (isset($options['migrate'])) {
     try {
         $repo = createRepository($config);
-        logLine($repo ? 'OK Datenbankschema ist aktuell (' . $config['db']['driver'] . ').' : 'Die Historie ist deaktiviert (db.driver = none).');
+        logLine($repo ? 'OK ' . t('Datenbankschema ist aktuell ({driver}).', ['driver' => $config['db']['driver']]) : t('Die Historie ist deaktiviert (db.driver = none).'));
         exit(0);
     } catch (Throwable $ex) {
         logLine('ERROR ' . $ex->getMessage());
@@ -105,7 +105,7 @@ if (!isset($options['daemon'])) {
     }
 }
 
-logLine('Worker gestartet, Intervall ' . (int) $config['fetch_interval'] . ' s.');
+logLine(t('Worker gestartet, Intervall {seconds} s.', ['seconds' => (int) $config['fetch_interval']]));
 while (true) {
     try {
         // Reload the configuration each cycle so changes apply without a restart
