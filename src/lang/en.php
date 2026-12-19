@@ -221,6 +221,19 @@ return [
     'Datenbankschema ist aktuell ({driver}).' => 'Database schema is up to date ({driver}).',
     'Worker gestartet, Intervall {seconds} s.' => 'Worker started, interval {seconds} s.',
 
+    // bin/check-api.php
+    'Abruf der Spezifikation fehlgeschlagen: {reason}' => 'Downloading the specification failed: {reason}',
+    'Die Antwort ist keine lesbare Spezifikation.' => 'The response is not a readable specification.',
+    'SkodaClient.php weicht von der Spezifikation ab:' => 'SkodaClient.php differs from the specification:',
+    'Die gespeicherte Spezifikation ist nicht lesbar.' => 'The stored specification is not readable.',
+    'Keine Änderungen an der Spezifikation (Version {version}).' => 'No changes to the specification (version {version}).',
+    'Es ist noch keine Spezifikation gespeichert (aktuell: Version {version}).' => 'No specification stored yet (current: version {version}).',
+    'Die Spezifikation wurde ohne neue Versionsnummer geändert (Version {version}).' => 'The specification changed without a new version number (version {version}).',
+    'Neue API-Version: {old} → {new}' => 'New API version: {old} → {new}',
+    'Der Befehl „diff“ fehlt. Mit --update und „git diff“ werden die Änderungen sichtbar.' => 'The "diff" command is missing. Use --update and "git diff" to see the changes.',
+    'Die Spezifikation konnte nicht gespeichert werden.' => 'The specification could not be saved.',
+    'Gespeicherte Spezifikation aktualisiert.' => 'Stored specification updated.',
+
     // History
     '24 Std.' => '24 h',
     '7 Tage' => '7 days',

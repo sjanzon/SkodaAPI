@@ -64,6 +64,14 @@ Ladedaten. Nicht unterstützte Befehle stehen eingeklappt unter *Weitere API-Bef
 - Dokumentation von Škoda: <https://public.api.connect.skoda-auto.cz/docs>
 - API-Referenz (Swagger UI): <https://public.api.connect.skoda-auto.cz/docs/swagger-ui/index.html>
 
+Eine Kopie der Spezifikation liegt in `docs/api/myskoda-public-api.yaml`. Ob Škoda seitdem etwas geändert hat,
+prüft dieses Skript, ohne API-Key und ohne das Rate-Limit zu belasten:
+
+```bash
+php bin/check-api.php            # Änderungen anzeigen (Exit-Code 0 = keine, 1 = Änderungen, 2 = Fehler)
+php bin/check-api.php --update   # Änderungen anzeigen und die Kopie aktualisieren
+```
+
 > **Rate-Limit:** Die Dokumentation nennt **20 Anfragen pro Stunde und Fahrzeug (VIN)**, die API meldet in
 > den Antwort-Headern derzeit aber **50** (Stand 07.12.2026). Laut Škoda ist der Wert nicht final. Maßgeblich
 > sind die Header `RateLimit-Limit` und `RateLimit-Remaining`. Das Dashboard zeigt sie unten an. Fehlerantworten
@@ -283,6 +291,7 @@ ausgeschlossen.
 
 ```
 bin/fetch.php               Abruf per Cron bzw. als Docker-Worker
+bin/check-api.php           Prüft, ob sich die API-Spezifikation geändert hat
 config.php                  Standardkonfiguration (+ config.local.php / Umgebungsvariablen)
 public/index.php            Dashboard und Fernbefehle
 public/history.php          Verlauf
@@ -296,6 +305,7 @@ src/i18n.php                Sprachwahl und Übersetzungsfunktion t()
 src/lang/en.php             Englische Übersetzungen (Schlüssel ist der deutsche Text)
 templates/                  HTML-Templates
 deploy/                     Vorlagen für Apache, nginx und Cron
+docs/api/                   Kopie der OpenAPI-Spezifikation von Škoda
 docs/screenshots/           Screenshots für diese README
 Dockerfile, docker-compose.yml
 LICENSE                     GNU GPL v3
@@ -363,6 +373,14 @@ no charging data. Unsupported commands are collapsed under *Further API commands
 
 - Škoda documentation: <https://public.api.connect.skoda-auto.cz/docs>
 - API reference (Swagger UI): <https://public.api.connect.skoda-auto.cz/docs/swagger-ui/index.html>
+
+A copy of the specification is stored in `docs/api/myskoda-public-api.yaml`. This script checks whether Škoda has
+changed anything since, without an API key and without using up the rate limit:
+
+```bash
+php bin/check-api.php            # show changes (exit code 0 = none, 1 = changes, 2 = error)
+php bin/check-api.php --update   # show changes and update the copy
+```
 
 > **Rate limit:** The documentation states **20 requests per hour per vehicle (VIN)**, but the API currently
 > reports **50** in its response headers (as of 7 December 2026). According to Škoda the value is not final.
@@ -577,6 +595,7 @@ in `deploy/` contain commented-out IP restrictions.
 
 ```
 bin/fetch.php               Fetching via cron or as Docker worker
+bin/check-api.php           Checks whether the API specification has changed
 config.php                  Default configuration (+ config.local.php / environment variables)
 public/index.php            Dashboard and remote commands
 public/history.php          History
@@ -590,6 +609,7 @@ src/i18n.php                Language selection and translation function t()
 src/lang/en.php             English translations (the key is the German text)
 templates/                  HTML templates
 deploy/                     Templates for Apache, nginx and cron
+docs/api/                   Copy of Škoda's OpenAPI specification
 docs/screenshots/           Screenshots for this README
 Dockerfile, docker-compose.yml
 LICENSE                     GNU GPL v3
